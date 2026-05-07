@@ -123,6 +123,27 @@ export interface LoginResponse {
   user: User;
 }
 
+export type VerificationChannel = "email" | "lark";
+
+export interface SendCodeInput {
+  email?: string;
+  identifier?: string;
+  channel?: VerificationChannel;
+}
+
+export interface SendCodeResponse {
+  message: string;
+  verification_id?: string;
+  delivery_channel?: VerificationChannel;
+  destination?: string;
+}
+
+export interface VerifyCodeInput {
+  email?: string;
+  verificationId?: string;
+  code: string;
+}
+
 // --- Starter content (post-onboarding import) -----------------------------
 // Shape mirrors the Go request/response in handler/onboarding.go.
 //
@@ -299,17 +320,29 @@ export class ApiClient {
   }
 
   // Auth
-  async sendCode(email: string): Promise<void> {
-    await this.fetch("/auth/send-code", {
+  async sendCode(email: string): Promise<SendCodeResponse>;
+  async sendCode(input: SendCodeInput): Promise<SendCodeResponse>;
+  async sendCode(input: string | SendCodeInput): Promise<SendCodeResponse> {
+    const body = typeof input === "string" ? { email: input } : input;
+    return this.fetch("/auth/send-code", {
       method: "POST",
-      body: JSON.stringify({ email }),
+      body: JSON.stringify(body),
     });
   }
 
-  async verifyCode(email: string, code: string): Promise<LoginResponse> {
+  async verifyCode(email: string, code: string): Promise<LoginResponse>;
+  async verifyCode(input: VerifyCodeInput): Promise<LoginResponse>;
+  async verifyCode(emailOrInput: string | VerifyCodeInput, code?: string): Promise<LoginResponse> {
+    const body = typeof emailOrInput === "string"
+      ? { email: emailOrInput, code }
+      : {
+          ...(emailOrInput.email ? { email: emailOrInput.email } : {}),
+          ...(emailOrInput.verificationId ? { verification_id: emailOrInput.verificationId } : {}),
+          code: emailOrInput.code,
+        };
     return this.fetch("/auth/verify-code", {
       method: "POST",
-      body: JSON.stringify({ email, code }),
+      body: JSON.stringify(body),
     });
   }
 
@@ -844,6 +877,7 @@ export class ApiClient {
     cdn_domain: string;
     allow_signup: boolean;
     google_client_id?: string;
+    lark_verification_enabled?: boolean;
     posthog_key?: string;
     posthog_host?: string;
   }> {

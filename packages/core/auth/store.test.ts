@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ApiClient } from "../api/client";
+import type { ApiClient, SendCodeInput, VerifyCodeInput } from "../api/client";
 import { ApiError } from "../api/client";
 import type { StorageAdapter, User } from "../types";
 import { createAuthStore } from "./store";
@@ -34,6 +34,20 @@ function makeApi(getMe: () => Promise<User>): ApiClient {
     // Only the methods touched by store.initialize are needed. Cast to
     // ApiClient for type compatibility — the store treats it opaquely.
   } as unknown as ApiClient;
+}
+
+function makeLoginApi() {
+  return {
+    setToken: vi.fn(),
+    sendCode: vi.fn<[string | SendCodeInput], Promise<{ message: string; verification_id?: string }>>()
+      .mockResolvedValue({ message: "Verification code sent", verification_id: "vc_1" }),
+    verifyCode: vi.fn<[string | VerifyCodeInput, string?], Promise<{ token: string; user: User }>>()
+      .mockResolvedValue({ token: "login-token", user: fakeUser }),
+  } as unknown as ApiClient & {
+    sendCode: ReturnType<typeof vi.fn>;
+    verifyCode: ReturnType<typeof vi.fn>;
+    setToken: ReturnType<typeof vi.fn>;
+  };
 }
 
 describe("authStore.initialize — token mode", () => {
@@ -89,5 +103,23 @@ describe("authStore.initialize — token mode", () => {
 
     expect(store.getState().user).toEqual(fakeUser);
     expect(storage.snapshot().multica_token).toBe("t");
+  });
+});
+
+describe("authStore login helpers", () => {
+  it("passes lark send and verify payloads through to ApiClient", async () => {
+    const storage = makeStorage();
+    const api = makeLoginApi();
+    const store = createAuthStore({ api, storage });
+
+    const sendResp = await store.getState().sendCode({ identifier: "13800000000", channel: "lark" });
+    const user = await store.getState().verifyCode({ verificationId: "vc_1", code: "123456" });
+
+    expect(sendResp).toMatchObject({ verification_id: "vc_1" });
+    expect(api.sendCode).toHaveBeenCalledWith({ identifier: "13800000000", channel: "lark" });
+    expect(api.verifyCode).toHaveBeenCalledWith({ verificationId: "vc_1", code: "123456" });
+    expect(api.setToken).toHaveBeenCalledWith("login-token");
+    expect(storage.snapshot().multica_token).toBe("login-token");
+    expect(user).toEqual(fakeUser);
   });
 });

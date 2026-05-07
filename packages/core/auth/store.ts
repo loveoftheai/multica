@@ -1,7 +1,13 @@
 import { create } from "zustand";
 import type { User, StorageAdapter } from "../types";
 import { identify as identifyAnalytics, resetAnalytics } from "../analytics";
-import { ApiError, type ApiClient } from "../api/client";
+import {
+  ApiError,
+  type ApiClient,
+  type SendCodeInput,
+  type SendCodeResponse,
+  type VerifyCodeInput,
+} from "../api/client";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
 
 export interface AuthStoreOptions {
@@ -18,8 +24,11 @@ export interface AuthState {
   isLoading: boolean;
 
   initialize: () => Promise<void>;
-  sendCode: (email: string) => Promise<void>;
-  verifyCode: (email: string, code: string) => Promise<User>;
+  sendCode: (input: string | SendCodeInput) => Promise<SendCodeResponse>;
+  verifyCode: {
+    (email: string, code: string): Promise<User>;
+    (input: VerifyCodeInput): Promise<User>;
+  };
   loginWithGoogle: (code: string, redirectUri: string) => Promise<User>;
   loginWithToken: (token: string) => Promise<User>;
   logout: () => void;
@@ -74,12 +83,14 @@ export function createAuthStore(options: AuthStoreOptions) {
       }
     },
 
-    sendCode: async (email: string) => {
-      await api.sendCode(email);
+    sendCode: async (input: string | SendCodeInput) => {
+      return api.sendCode(input);
     },
 
-    verifyCode: async (email: string, code: string) => {
-      const { token, user } = await api.verifyCode(email, code);
+    verifyCode: async (emailOrInput: string | VerifyCodeInput, code?: string) => {
+      const { token, user } = typeof emailOrInput === "string"
+        ? await api.verifyCode(emailOrInput, code ?? "")
+        : await api.verifyCode(emailOrInput);
       if (!cookieAuth) {
         // Token mode: persist for Electron / legacy.
         storage.setItem("multica_token", token);

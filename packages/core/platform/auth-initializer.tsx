@@ -53,6 +53,7 @@ export function AuthInitializer({
         configStore.getState().setAuthConfig({
           allowSignup: cfg.allow_signup,
           googleClientId: cfg.google_client_id,
+          larkVerificationEnabled: cfg.lark_verification_enabled ?? false,
         });
         if (cfg.posthog_key) {
           initAnalytics({

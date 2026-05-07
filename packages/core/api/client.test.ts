@@ -127,6 +127,70 @@ describe("ApiClient", () => {
     expect(headers["X-Client-OS"]).toBe("macos");
   });
 
+  it("keeps legacy email auth calls and supports lark verification payloads", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.endsWith("/auth/verify-code")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({
+            token: "token",
+            user: { id: "u1", name: "Alice", email: "alice@example.com" },
+          }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({
+          message: "Verification code sent",
+          verification_id: "vc_1",
+          delivery_channel: "lark",
+          destination: "Feishu/Lark user ou_1",
+        }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+
+    await client.sendCode("alice@example.com");
+    await client.sendCode({ identifier: "13800000000", channel: "lark" });
+    await client.verifyCode("alice@example.com", "123456");
+    await client.verifyCode({ verificationId: "vc_1", code: "123456" });
+
+    const calls = fetchMock.mock.calls.map(([url, init]) => ({
+      url,
+      method: init?.method ?? "GET",
+      body: init?.body,
+    }));
+
+    expect(calls).toMatchObject([
+      {
+        url: "https://api.example.test/auth/send-code",
+        method: "POST",
+        body: JSON.stringify({ email: "alice@example.com" }),
+      },
+      {
+        url: "https://api.example.test/auth/send-code",
+        method: "POST",
+        body: JSON.stringify({ identifier: "13800000000", channel: "lark" }),
+      },
+      {
+        url: "https://api.example.test/auth/verify-code",
+        method: "POST",
+        body: JSON.stringify({ email: "alice@example.com", code: "123456" }),
+      },
+      {
+        url: "https://api.example.test/auth/verify-code",
+        method: "POST",
+        body: JSON.stringify({ verification_id: "vc_1", code: "123456" }),
+      },
+    ]);
+  });
+
   it("omits X-Client-* headers when identity is not configured", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify([]), {
