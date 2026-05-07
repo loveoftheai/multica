@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -42,6 +43,7 @@ type LarkVerificationService struct {
 	baseURL   string
 	client    *http.Client
 
+	tokenMu        sync.Mutex
 	token          string
 	tokenExpiresAt time.Time
 }
@@ -128,7 +130,7 @@ func (s *LarkVerificationService) ResolveRecipient(ctx context.Context, identifi
 	return LarkRecipient{
 		Email:       email,
 		OpenID:      openID,
-		Destination: "Feishu/Lark user " + openID,
+		Destination: "Feishu/Lark",
 	}, nil
 }
 
@@ -188,6 +190,9 @@ func (s *LarkVerificationService) userEmail(ctx context.Context, token, openID s
 }
 
 func (s *LarkVerificationService) tenantAccessToken(ctx context.Context) (string, error) {
+	s.tokenMu.Lock()
+	defer s.tokenMu.Unlock()
+
 	if !s.tokenExpiresAt.IsZero() && s.token != "" && time.Now().Before(s.tokenExpiresAt) {
 		return s.token, nil
 	}

@@ -1492,6 +1492,7 @@ type fakeLarkVerification struct {
 	resolveErr     error
 	sendErr        error
 	sentIdentifier string
+	resolveCalls   int
 	sentRecipient  service.LarkRecipient
 	sentCode       string
 }
@@ -1501,6 +1502,7 @@ func (f *fakeLarkVerification) Configured() bool {
 }
 
 func (f *fakeLarkVerification) ResolveRecipient(ctx context.Context, identifier string) (service.LarkRecipient, error) {
+	f.resolveCalls++
 	f.sentIdentifier = identifier
 	return f.recipient, f.resolveErr
 }
@@ -1514,9 +1516,12 @@ func (f *fakeLarkVerification) SendVerificationCode(ctx context.Context, recipie
 func withFakeLarkVerification(t *testing.T, fake *fakeLarkVerification) {
 	t.Helper()
 	orig := testHandler.LarkVerification
+	origLimiter := testHandler.larkVerificationLimiter
 	testHandler.LarkVerification = fake
+	testHandler.larkVerificationLimiter = newLarkVerificationLimiter()
 	t.Cleanup(func() {
 		testHandler.LarkVerification = orig
+		testHandler.larkVerificationLimiter = origLimiter
 	})
 }
 
@@ -1561,6 +1566,9 @@ func TestSendCodeLarkStoresCodeByResolvedEmail(t *testing.T) {
 	if resp["delivery_channel"] != "lark" {
 		t.Fatalf("delivery_channel: want lark, got %q", resp["delivery_channel"])
 	}
+	if strings.Contains(w.Body.String(), "ou_lark_sendcode") {
+		t.Fatalf("SendCode (lark): response should not expose open_id, got %s", w.Body.String())
+	}
 	if fake.sentIdentifier != "13800000000" {
 		t.Fatalf("ResolveRecipient identifier: want mobile, got %q", fake.sentIdentifier)
 	}
@@ -1577,6 +1585,51 @@ func TestSendCodeLarkStoresCodeByResolvedEmail(t *testing.T) {
 	}
 	if dbCode.Code != fake.sentCode {
 		t.Fatalf("stored code = %q, sent code = %q", dbCode.Code, fake.sentCode)
+	}
+}
+
+func TestSendCodeLarkRateLimitsBeforeResolve(t *testing.T) {
+	const email = "lark-ratelimit-test@multica.ai"
+	ctx := context.Background()
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+	})
+
+	fake := &fakeLarkVerification{
+		recipient: service.LarkRecipient{
+			Email:  email,
+			OpenID: "ou_lark_ratelimit",
+		},
+	}
+	withFakeLarkVerification(t, fake)
+
+	body := map[string]string{
+		"identifier": "13800000001",
+		"channel":    "lark",
+	}
+
+	w := httptest.NewRecorder()
+	var buf bytes.Buffer
+	json.NewEncoder(&buf).Encode(body)
+	req := httptest.NewRequest("POST", "/auth/send-code", &buf)
+	req.Header.Set("Content-Type", "application/json")
+	testHandler.SendCode(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("SendCode (lark first): expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	buf.Reset()
+	json.NewEncoder(&buf).Encode(body)
+	req = httptest.NewRequest("POST", "/auth/send-code", &buf)
+	req.Header.Set("Content-Type", "application/json")
+	testHandler.SendCode(w, req)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("SendCode (lark second): expected 429, got %d: %s", w.Code, w.Body.String())
+	}
+	if fake.resolveCalls != 1 {
+		t.Fatalf("ResolveRecipient calls: want 1, got %d", fake.resolveCalls)
 	}
 }
 

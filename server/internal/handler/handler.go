@@ -56,28 +56,29 @@ type LarkVerification interface {
 }
 
 type Handler struct {
-	Queries               *db.Queries
-	DB                    dbExecutor
-	TxStarter             txStarter
-	Hub                   *realtime.Hub
-	DaemonHub             *daemonws.Hub
-	Bus                   *events.Bus
-	TaskService           *service.TaskService
-	AutopilotService      *service.AutopilotService
-	EmailService          *service.EmailService
-	LarkVerification      LarkVerification
-	UpdateStore           UpdateStore
-	ModelListStore        ModelListStore
-	LocalSkillListStore   LocalSkillListStore
-	LocalSkillImportStore LocalSkillImportStore
-	LivenessStore         LivenessStore
-	HeartbeatScheduler    HeartbeatScheduler
-	Storage               storage.Storage
-	CFSigner              *auth.CloudFrontSigner
-	Analytics             analytics.Client
-	PATCache              *auth.PATCache
-	DaemonTokenCache      *auth.DaemonTokenCache
-	cfg                   Config
+	Queries                 *db.Queries
+	DB                      dbExecutor
+	TxStarter               txStarter
+	Hub                     *realtime.Hub
+	DaemonHub               *daemonws.Hub
+	Bus                     *events.Bus
+	TaskService             *service.TaskService
+	AutopilotService        *service.AutopilotService
+	EmailService            *service.EmailService
+	LarkVerification        LarkVerification
+	larkVerificationLimiter *larkVerificationLimiter
+	UpdateStore             UpdateStore
+	ModelListStore          ModelListStore
+	LocalSkillListStore     LocalSkillListStore
+	LocalSkillImportStore   LocalSkillImportStore
+	LivenessStore           LivenessStore
+	HeartbeatScheduler      HeartbeatScheduler
+	Storage                 storage.Storage
+	CFSigner                *auth.CloudFrontSigner
+	Analytics               analytics.Client
+	PATCache                *auth.PATCache
+	DaemonTokenCache        *auth.DaemonTokenCache
+	cfg                     Config
 }
 
 func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *events.Bus, emailService *service.EmailService, store storage.Storage, cfSigner *auth.CloudFrontSigner, analyticsClient analytics.Client, cfg Config, daemonHubs ...*daemonws.Hub) *Handler {
@@ -97,26 +98,27 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 
 	taskSvc := service.NewTaskService(queries, txStarter, hub, bus, daemonHub)
 	return &Handler{
-		Queries:               queries,
-		DB:                    executor,
-		TxStarter:             txStarter,
-		Hub:                   hub,
-		DaemonHub:             daemonHub,
-		Bus:                   bus,
-		TaskService:           taskSvc,
-		AutopilotService:      service.NewAutopilotService(queries, txStarter, bus, taskSvc),
-		EmailService:          emailService,
-		LarkVerification:      service.NewLarkVerificationServiceFromEnv(),
-		UpdateStore:           NewInMemoryUpdateStore(),
-		ModelListStore:        NewInMemoryModelListStore(),
-		LocalSkillListStore:   NewInMemoryLocalSkillListStore(),
-		LocalSkillImportStore: NewInMemoryLocalSkillImportStore(),
-		LivenessStore:         NewNoopLivenessStore(),
-		HeartbeatScheduler:    NewPassthroughHeartbeatScheduler(queries),
-		Storage:               store,
-		CFSigner:              cfSigner,
-		Analytics:             analyticsClient,
-		cfg:                   cfg,
+		Queries:                 queries,
+		DB:                      executor,
+		TxStarter:               txStarter,
+		Hub:                     hub,
+		DaemonHub:               daemonHub,
+		Bus:                     bus,
+		TaskService:             taskSvc,
+		AutopilotService:        service.NewAutopilotService(queries, txStarter, bus, taskSvc),
+		EmailService:            emailService,
+		LarkVerification:        service.NewLarkVerificationServiceFromEnv(),
+		larkVerificationLimiter: newLarkVerificationLimiter(),
+		UpdateStore:             NewInMemoryUpdateStore(),
+		ModelListStore:          NewInMemoryModelListStore(),
+		LocalSkillListStore:     NewInMemoryLocalSkillListStore(),
+		LocalSkillImportStore:   NewInMemoryLocalSkillImportStore(),
+		LivenessStore:           NewNoopLivenessStore(),
+		HeartbeatScheduler:      NewPassthroughHeartbeatScheduler(queries),
+		Storage:                 store,
+		CFSigner:                cfSigner,
+		Analytics:               analyticsClient,
+		cfg:                     cfg,
 	}
 }
 

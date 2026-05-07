@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -161,7 +163,7 @@ func TestLarkVerificationResolveMobileFallsBackToUserDetailEmail(t *testing.T) {
 	if recipient.OpenID != "ou_alice" {
 		t.Fatalf("OpenID = %q, want ou_alice", recipient.OpenID)
 	}
-	if recipient.Destination != "Feishu/Lark user ou_alice" {
+	if recipient.Destination != "Feishu/Lark" {
 		t.Fatalf("Destination = %q, want masked destination", recipient.Destination)
 	}
 }
@@ -342,6 +344,59 @@ func TestLarkVerificationSendMessagePostsTextPayload(t *testing.T) {
 	}
 	if !sawMessage {
 		t.Fatal("expected message endpoint to be called")
+	}
+}
+
+func TestLarkVerificationTenantTokenCacheConcurrentAccess(t *testing.T) {
+	var tokenRequests int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			atomic.AddInt64(&tokenRequests, 1)
+			writeLarkTestJSON(t, w, map[string]any{
+				"code":                0,
+				"msg":                 "ok",
+				"tenant_access_token": "tenant-token",
+				"expire":              7200,
+			})
+		case "/open-apis/contact/v3/users/batch_get_id":
+			writeLarkTestJSON(t, w, map[string]any{
+				"code": 0,
+				"msg":  "success",
+				"data": map[string]any{
+					"user_list": []map[string]any{
+						{"user_id": "ou_alice", "email": "alice@example.com"},
+					},
+				},
+			})
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	svc := NewLarkVerificationService(LarkVerificationConfig{
+		Enabled:   true,
+		AppID:     "cli_test",
+		AppSecret: "secret",
+		BaseURL:   srv.URL + "/open-apis",
+		Client:    srv.Client(),
+	})
+
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := svc.ResolveRecipient(context.Background(), "alice@example.com"); err != nil {
+				t.Errorf("ResolveRecipient returned error: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if got := atomic.LoadInt64(&tokenRequests); got == 0 {
+		t.Fatal("expected at least one tenant token request")
 	}
 }
 

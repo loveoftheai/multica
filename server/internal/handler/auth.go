@@ -313,6 +313,10 @@ func (h *Handler) sendLarkCode(w http.ResponseWriter, r *http.Request, identifie
 		writeError(w, http.StatusBadRequest, "Feishu/Lark verification is not configured")
 		return
 	}
+	if h.larkVerificationLimiter != nil && !h.larkVerificationLimiter.allow(identifier) {
+		writeError(w, http.StatusTooManyRequests, "please wait before requesting another code")
+		return
+	}
 
 	recipient, err := h.LarkVerification.ResolveRecipient(r.Context(), identifier)
 	if err != nil {
@@ -330,7 +334,7 @@ func (h *Handler) sendLarkCode(w http.ResponseWriter, r *http.Request, identifie
 		return
 	}
 
-	h.sendVerificationCode(w, r, recipient.Email, "lark", recipient.Destination, http.StatusBadGateway, func(code string) error {
+	h.sendVerificationCode(w, r, recipient.Email, "lark", "Feishu/Lark", http.StatusBadGateway, func(code string) error {
 		return h.LarkVerification.SendVerificationCode(r.Context(), recipient, code)
 	})
 }
