@@ -1487,6 +1487,121 @@ func TestSendCodeRateLimit(t *testing.T) {
 	}
 }
 
+type fakeLarkVerification struct {
+	recipient      service.LarkRecipient
+	resolveErr     error
+	sendErr        error
+	sentIdentifier string
+	sentRecipient  service.LarkRecipient
+	sentCode       string
+}
+
+func (f *fakeLarkVerification) Configured() bool {
+	return f.resolveErr != service.ErrLarkVerificationNotConfigured
+}
+
+func (f *fakeLarkVerification) ResolveRecipient(ctx context.Context, identifier string) (service.LarkRecipient, error) {
+	f.sentIdentifier = identifier
+	return f.recipient, f.resolveErr
+}
+
+func (f *fakeLarkVerification) SendVerificationCode(ctx context.Context, recipient service.LarkRecipient, code string) error {
+	f.sentRecipient = recipient
+	f.sentCode = code
+	return f.sendErr
+}
+
+func withFakeLarkVerification(t *testing.T, fake *fakeLarkVerification) {
+	t.Helper()
+	orig := testHandler.LarkVerification
+	testHandler.LarkVerification = fake
+	t.Cleanup(func() {
+		testHandler.LarkVerification = orig
+	})
+}
+
+func TestSendCodeLarkStoresCodeByResolvedEmail(t *testing.T) {
+	const email = "lark-sendcode-test@multica.ai"
+	ctx := context.Background()
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+	})
+
+	fake := &fakeLarkVerification{
+		recipient: service.LarkRecipient{
+			Email:       email,
+			OpenID:      "ou_lark_sendcode",
+			Destination: "Feishu/Lark user ou_lark_sendcode",
+		},
+	}
+	withFakeLarkVerification(t, fake)
+
+	w := httptest.NewRecorder()
+	var buf bytes.Buffer
+	json.NewEncoder(&buf).Encode(map[string]string{
+		"identifier": "13800000000",
+		"channel":    "lark",
+	})
+	req := httptest.NewRequest("POST", "/auth/send-code", &buf)
+	req.Header.Set("Content-Type", "application/json")
+
+	testHandler.SendCode(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("SendCode (lark): expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp map[string]string
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp["verification_id"] == "" {
+		t.Fatal("SendCode (lark): expected verification_id")
+	}
+	if resp["delivery_channel"] != "lark" {
+		t.Fatalf("delivery_channel: want lark, got %q", resp["delivery_channel"])
+	}
+	if fake.sentIdentifier != "13800000000" {
+		t.Fatalf("ResolveRecipient identifier: want mobile, got %q", fake.sentIdentifier)
+	}
+	if fake.sentRecipient.OpenID != "ou_lark_sendcode" {
+		t.Fatalf("sent recipient open id: got %q", fake.sentRecipient.OpenID)
+	}
+	if !isSixDigitCode(fake.sentCode) {
+		t.Fatalf("sent code should be six digits, got %q", fake.sentCode)
+	}
+
+	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, email)
+	if err != nil {
+		t.Fatalf("GetLatestVerificationCode: %v", err)
+	}
+	if dbCode.Code != fake.sentCode {
+		t.Fatalf("stored code = %q, sent code = %q", dbCode.Code, fake.sentCode)
+	}
+}
+
+func TestSendCodeLarkRejectsUnavailableEmail(t *testing.T) {
+	fake := &fakeLarkVerification{resolveErr: service.ErrLarkRecipientEmailUnavailable}
+	withFakeLarkVerification(t, fake)
+
+	w := httptest.NewRecorder()
+	var buf bytes.Buffer
+	json.NewEncoder(&buf).Encode(map[string]string{
+		"identifier": "13800000000",
+		"channel":    "lark",
+	})
+	req := httptest.NewRequest("POST", "/auth/send-code", &buf)
+	req.Header.Set("Content-Type", "application/json")
+
+	testHandler.SendCode(w, req)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("SendCode (lark unavailable email): expected 502, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "email") {
+		t.Fatalf("SendCode (lark unavailable email): expected email guidance, got %s", w.Body.String())
+	}
+}
+
 func TestVerifyCode(t *testing.T) {
 	const email = "verify-test@multica.ai"
 	ctx := context.Background()
@@ -1543,6 +1658,21 @@ func TestVerifyCode(t *testing.T) {
 	}
 }
 
+func createVerificationCodeForTestWithID(t *testing.T, email, code string) string {
+	t.Helper()
+
+	var id string
+	err := testPool.QueryRow(context.Background(), `
+		INSERT INTO verification_code (email, code, expires_at)
+		VALUES ($1, $2, now() + interval '10 minutes')
+		RETURNING id
+	`, email, code).Scan(&id)
+	if err != nil {
+		t.Fatalf("create verification code: %v", err)
+	}
+	return id
+}
+
 func createVerificationCodeForTest(t *testing.T, email, code string) {
 	t.Helper()
 
@@ -1552,6 +1682,68 @@ func createVerificationCodeForTest(t *testing.T, email, code string) {
 	`, email, code)
 	if err != nil {
 		t.Fatalf("create verification code: %v", err)
+	}
+}
+
+func TestVerifyCodeByVerificationID(t *testing.T) {
+	const email = "verify-id-test@multica.ai"
+	const code = "123456"
+	ctx := context.Background()
+
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+	})
+
+	verificationID := createVerificationCodeForTestWithID(t, email, code)
+
+	w := httptest.NewRecorder()
+	var buf bytes.Buffer
+	json.NewEncoder(&buf).Encode(map[string]string{"verification_id": verificationID, "code": code})
+	req := httptest.NewRequest("POST", "/auth/verify-code", &buf)
+	req.Header.Set("Content-Type", "application/json")
+
+	testHandler.VerifyCode(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("VerifyCode (verification_id): expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp LoginResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.User.Email != email {
+		t.Fatalf("VerifyCode (verification_id): expected user email %q, got %q", email, resp.User.Email)
+	}
+}
+
+func TestVerifyCodeByVerificationIDWrongCodeIncrementsAttempts(t *testing.T) {
+	const email = "verify-id-wrong-test@multica.ai"
+	ctx := context.Background()
+
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+	})
+
+	verificationID := createVerificationCodeForTestWithID(t, email, "123456")
+
+	w := httptest.NewRecorder()
+	var buf bytes.Buffer
+	json.NewEncoder(&buf).Encode(map[string]string{"verification_id": verificationID, "code": "000000"})
+	req := httptest.NewRequest("POST", "/auth/verify-code", &buf)
+	req.Header.Set("Content-Type", "application/json")
+
+	testHandler.VerifyCode(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("VerifyCode (wrong verification_id code): expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var attempts int
+	if err := testPool.QueryRow(ctx, `SELECT attempts FROM verification_code WHERE id = $1`, verificationID).Scan(&attempts); err != nil {
+		t.Fatalf("read attempts: %v", err)
+	}
+	if attempts != 1 {
+		t.Fatalf("attempts: want 1, got %d", attempts)
 	}
 }
 

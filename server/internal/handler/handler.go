@@ -49,6 +49,12 @@ type Config struct {
 	AllowedEmailDomains []string
 }
 
+type LarkVerification interface {
+	Configured() bool
+	ResolveRecipient(context.Context, string) (service.LarkRecipient, error)
+	SendVerificationCode(context.Context, service.LarkRecipient, string) error
+}
+
 type Handler struct {
 	Queries               *db.Queries
 	DB                    dbExecutor
@@ -59,6 +65,7 @@ type Handler struct {
 	TaskService           *service.TaskService
 	AutopilotService      *service.AutopilotService
 	EmailService          *service.EmailService
+	LarkVerification      LarkVerification
 	UpdateStore           UpdateStore
 	ModelListStore        ModelListStore
 	LocalSkillListStore   LocalSkillListStore
@@ -99,6 +106,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		TaskService:           taskSvc,
 		AutopilotService:      service.NewAutopilotService(queries, txStarter, bus, taskSvc),
 		EmailService:          emailService,
+		LarkVerification:      service.NewLarkVerificationServiceFromEnv(),
 		UpdateStore:           NewInMemoryUpdateStore(),
 		ModelListStore:        NewInMemoryModelListStore(),
 		LocalSkillListStore:   NewInMemoryLocalSkillListStore(),

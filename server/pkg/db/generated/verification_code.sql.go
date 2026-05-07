@@ -95,6 +95,30 @@ func (q *Queries) GetLatestVerificationCode(ctx context.Context, email string) (
 	return i, err
 }
 
+const getVerificationCodeByID = `-- name: GetVerificationCodeByID :one
+SELECT id, email, code, expires_at, used, created_at, attempts FROM verification_code
+WHERE id = $1
+  AND used = FALSE
+  AND expires_at > now()
+  AND attempts < 5
+LIMIT 1
+`
+
+func (q *Queries) GetVerificationCodeByID(ctx context.Context, id pgtype.UUID) (VerificationCode, error) {
+	row := q.db.QueryRow(ctx, getVerificationCodeByID, id)
+	var i VerificationCode
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Code,
+		&i.ExpiresAt,
+		&i.Used,
+		&i.CreatedAt,
+		&i.Attempts,
+	)
+	return i, err
+}
+
 const incrementVerificationCodeAttempts = `-- name: IncrementVerificationCodeAttempts :exec
 UPDATE verification_code
 SET attempts = attempts + 1

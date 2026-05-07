@@ -21,6 +21,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -88,12 +89,22 @@ type LoginResponse struct {
 }
 
 type SendCodeRequest struct {
-	Email string `json:"email"`
+	Email      string `json:"email"`
+	Identifier string `json:"identifier"`
+	Channel    string `json:"channel"`
 }
 
 type VerifyCodeRequest struct {
-	Email string `json:"email"`
-	Code  string `json:"code"`
+	Email          string `json:"email"`
+	VerificationID string `json:"verification_id"`
+	Code           string `json:"code"`
+}
+
+type SendCodeResponse struct {
+	Message         string `json:"message"`
+	VerificationID  string `json:"verification_id,omitempty"`
+	DeliveryChannel string `json:"delivery_channel,omitempty"`
+	Destination     string `json:"destination,omitempty"`
 }
 
 func generateCode() (string, error) {
@@ -257,12 +268,74 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	email := strings.ToLower(strings.TrimSpace(req.Email))
-	if email == "" {
-		writeError(w, http.StatusBadRequest, "email is required")
+	channel := strings.ToLower(strings.TrimSpace(req.Channel))
+	if channel == "" {
+		channel = "email"
+	}
+
+	switch channel {
+	case "email":
+		email := strings.ToLower(strings.TrimSpace(req.Email))
+		if email == "" {
+			email = strings.ToLower(strings.TrimSpace(req.Identifier))
+		}
+		if email == "" {
+			writeError(w, http.StatusBadRequest, "email is required")
+			return
+		}
+		h.sendEmailCode(w, r, email)
+		return
+	case "lark":
+		identifier := strings.TrimSpace(req.Identifier)
+		if identifier == "" {
+			identifier = strings.TrimSpace(req.Email)
+		}
+		if identifier == "" {
+			writeError(w, http.StatusBadRequest, "identifier is required")
+			return
+		}
+		h.sendLarkCode(w, r, identifier)
+		return
+	default:
+		writeError(w, http.StatusBadRequest, "unsupported verification channel")
+		return
+	}
+}
+
+func (h *Handler) sendEmailCode(w http.ResponseWriter, r *http.Request, email string) {
+	h.sendVerificationCode(w, r, email, "email", email, http.StatusInternalServerError, func(code string) error {
+		return h.EmailService.SendVerificationCode(email, code)
+	})
+}
+
+func (h *Handler) sendLarkCode(w http.ResponseWriter, r *http.Request, identifier string) {
+	if h.LarkVerification == nil || !h.LarkVerification.Configured() {
+		writeError(w, http.StatusBadRequest, "Feishu/Lark verification is not configured")
 		return
 	}
 
+	recipient, err := h.LarkVerification.ResolveRecipient(r.Context(), identifier)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrLarkVerificationNotConfigured):
+			writeError(w, http.StatusBadRequest, "Feishu/Lark verification is not configured")
+		case errors.Is(err, service.ErrLarkRecipientEmailUnavailable):
+			writeError(w, http.StatusBadGateway, "Feishu/Lark user email is unavailable. Ask the administrator to enable email field access or use email verification.")
+		case errors.Is(err, service.ErrLarkRecipientNotFound):
+			writeError(w, http.StatusBadRequest, "could not send a Feishu/Lark verification code")
+		default:
+			slog.Error("failed to resolve lark verification recipient", "identifier", identifier, "error", err)
+			writeError(w, http.StatusBadGateway, "could not send a Feishu/Lark verification code")
+		}
+		return
+	}
+
+	h.sendVerificationCode(w, r, recipient.Email, "lark", recipient.Destination, http.StatusBadGateway, func(code string) error {
+		return h.LarkVerification.SendVerificationCode(r.Context(), recipient, code)
+	})
+}
+
+func (h *Handler) sendVerificationCode(w http.ResponseWriter, r *http.Request, email, channel, destination string, sendFailureStatus int, send func(string) error) {
 	// Check signup restrictions before sending magic link
 	_, err := h.Queries.GetUserByEmail(r.Context(), email)
 	if err != nil {
@@ -310,7 +383,7 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = h.Queries.CreateVerificationCode(r.Context(), db.CreateVerificationCodeParams{
+	codeRow, err := h.Queries.CreateVerificationCode(r.Context(), db.CreateVerificationCodeParams{
 		Email:     email,
 		Code:      code,
 		ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(10 * time.Minute), Valid: true},
@@ -320,16 +393,21 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.EmailService.SendVerificationCode(email, code); err != nil {
+	if err := send(code); err != nil {
 		slog.Error("failed to send verification code", "email", email, "error", err)
-		writeError(w, http.StatusInternalServerError, "failed to send verification code")
+		writeError(w, sendFailureStatus, "failed to send verification code")
 		return
 	}
 
 	// Best-effort cleanup of expired codes
 	_ = h.Queries.DeleteExpiredVerificationCodes(r.Context())
 
-	writeJSON(w, http.StatusOK, map[string]string{"message": "Verification code sent"})
+	writeJSON(w, http.StatusOK, SendCodeResponse{
+		Message:         "Verification code sent",
+		VerificationID:  uuidToString(codeRow.ID),
+		DeliveryChannel: channel,
+		Destination:     destination,
+	})
 }
 
 func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
@@ -340,18 +418,30 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	email := strings.ToLower(strings.TrimSpace(req.Email))
+	verificationID := strings.TrimSpace(req.VerificationID)
 	code := strings.TrimSpace(req.Code)
 
-	if email == "" || code == "" {
-		writeError(w, http.StatusBadRequest, "email and code are required")
+	if code == "" || (email == "" && verificationID == "") {
+		writeError(w, http.StatusBadRequest, "email or verification_id and code are required")
 		return
 	}
 
-	dbCode, err := h.Queries.GetLatestVerificationCode(r.Context(), email)
+	var dbCode db.VerificationCode
+	var err error
+	if verificationID != "" {
+		codeID, ok := parseUUIDOrBadRequest(w, verificationID, "verification_id")
+		if !ok {
+			return
+		}
+		dbCode, err = h.Queries.GetVerificationCodeByID(r.Context(), codeID)
+	} else {
+		dbCode, err = h.Queries.GetLatestVerificationCode(r.Context(), email)
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid or expired code")
 		return
 	}
+	email = dbCode.Email
 
 	isDevCode := isDevVerificationCode(code)
 	if !isDevCode && subtle.ConstantTimeCompare([]byte(code), []byte(dbCode.Code)) != 1 {

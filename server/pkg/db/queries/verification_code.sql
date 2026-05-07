@@ -12,6 +12,14 @@ WHERE email = $1
 ORDER BY created_at DESC
 LIMIT 1;
 
+-- name: GetVerificationCodeByID :one
+SELECT * FROM verification_code
+WHERE id = $1
+  AND used = FALSE
+  AND expires_at > now()
+  AND attempts < 5
+LIMIT 1;
+
 -- name: MarkVerificationCodeUsed :exec
 UPDATE verification_code
 SET used = TRUE
