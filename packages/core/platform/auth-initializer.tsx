@@ -2,7 +2,7 @@
 
 import { useEffect, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { getApi } from "../api";
+import { ApiError, getApi } from "../api";
 import { useAuthStore } from "../auth";
 import {
   captureSignupSource,
@@ -20,6 +20,10 @@ import type { StorageAdapter } from "../types/storage";
 import type { User } from "../types";
 
 const logger = createLogger("auth");
+
+export function authInitFailureLogLevel(err: unknown): "info" | "error" {
+  return err instanceof ApiError && err.status === 401 ? "info" : "error";
+}
 
 export function AuthInitializer({
   children,
@@ -52,6 +56,7 @@ export function AuthInitializer({
         if (cfg.cdn_domain) configStore.getState().setCdnDomain(cfg.cdn_domain);
         configStore.getState().setAuthConfig({
           allowSignup: cfg.allow_signup,
+          emailVerificationEnabled: cfg.email_verification_enabled ?? true,
           googleClientId: cfg.google_client_id,
           larkVerificationEnabled: cfg.lark_verification_enabled ?? false,
         });
@@ -64,7 +69,7 @@ export function AuthInitializer({
         }
       })
       .catch(() => {
-        /* config is optional — legacy file card matching degrades gracefully */
+        configStore.getState().markAuthConfigLoaded();
       });
 
     const onAuthSuccess = (user: User) => {
@@ -93,7 +98,7 @@ export function AuthInitializer({
           qc.setQueryData(workspaceKeys.list(), wsList);
         })
         .catch((err) => {
-          logger.error("cookie auth init failed", err);
+          logger[authInitFailureLogLevel(err)]("cookie auth init failed", err);
           onAuthFailure();
         });
       return;
@@ -117,7 +122,7 @@ export function AuthInitializer({
         qc.setQueryData(workspaceKeys.list(), wsList);
       })
       .catch((err) => {
-        logger.error("auth init failed", err);
+        logger[authInitFailureLogLevel(err)]("auth init failed", err);
         api.setToken(null);
         setCurrentWorkspace(null, null);
         storage.removeItem("multica_token");

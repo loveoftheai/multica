@@ -19,6 +19,7 @@ func TestGetConfigIncludesRuntimeAuthConfig(t *testing.T) {
 	t.Setenv("LARK_VERIFICATION_ENABLED", "true")
 	t.Setenv("LARK_APP_ID", "cli_test")
 	t.Setenv("LARK_APP_SECRET", "secret")
+	t.Setenv("RESEND_API_KEY", "re_test")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
 	w := httptest.NewRecorder()
@@ -45,10 +46,40 @@ func TestGetConfigIncludesRuntimeAuthConfig(t *testing.T) {
 	if !cfg.LarkVerificationEnabled {
 		t.Fatal("lark_verification_enabled: want true, got false")
 	}
+	var raw map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode raw config: %v", err)
+	}
+	if raw["email_verification_enabled"] != true {
+		t.Fatalf("email_verification_enabled: want true, got %#v", raw["email_verification_enabled"])
+	}
 	if cfg.PosthogKey != "phc_test" {
 		t.Fatalf("posthog_key: want phc_test, got %q", cfg.PosthogKey)
 	}
 	if cfg.PosthogHost != "https://eu.i.posthog.com" {
 		t.Fatalf("posthog_host: want https://eu.i.posthog.com, got %q", cfg.PosthogHost)
+	}
+}
+
+func TestGetConfigHidesEmailVerificationWhenLarkIsConfiguredWithoutResend(t *testing.T) {
+	t.Setenv("RESEND_API_KEY", "")
+	t.Setenv("LARK_VERIFICATION_ENABLED", "true")
+	t.Setenv("LARK_APP_ID", "cli_test")
+	t.Setenv("LARK_APP_SECRET", "secret")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	w := httptest.NewRecorder()
+
+	testHandler.GetConfig(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var raw map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode raw config: %v", err)
+	}
+	if raw["email_verification_enabled"] != false {
+		t.Fatalf("email_verification_enabled: want false, got %#v", raw["email_verification_enabled"])
 	}
 }

@@ -201,6 +201,33 @@ describe("LoginPage", () => {
     });
   });
 
+  it("shows only Feishu/Lark when email verification is disabled", async () => {
+    mockSendCode.mockResolvedValueOnce({ verification_id: "vc_1" });
+    renderWithI18n(
+      <LoginPage
+        onSuccess={onSuccess}
+        larkVerificationEnabled
+        emailVerificationEnabled={false}
+      />,
+    );
+
+    expect(screen.queryByRole("radio", { name: /email/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(screen.getByText(/enter your work email or mobile to get a feishu\/lark code/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/email or mobile/i)).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/email or mobile/i), "13800000000");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    await waitFor(() => {
+      expect(mockSendCode).toHaveBeenCalledWith({
+        identifier: "13800000000",
+        channel: "lark",
+      });
+    });
+  });
+
   it("shows 'Sending code...' while submitting", async () => {
     // Never resolve so loading stays true
     mockSendCode.mockReturnValueOnce(new Promise(() => {}));

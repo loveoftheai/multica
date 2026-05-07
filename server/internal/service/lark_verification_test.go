@@ -69,6 +69,47 @@ func TestLarkVerificationConfiguredFromEnvRequiresFlagAndCredentials(t *testing.
 	}
 }
 
+func TestLarkVerificationIncludesAPIErrorBodyOnHTTPFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			writeLarkTestJSON(t, w, map[string]any{
+				"code":                0,
+				"msg":                 "ok",
+				"tenant_access_token": "tenant-token",
+				"expire":              7200,
+			})
+		case "/open-apis/contact/v3/users/batch_get_id":
+			w.WriteHeader(http.StatusBadRequest)
+			writeLarkTestJSON(t, w, map[string]any{
+				"code": 99991672,
+				"msg":  "Access denied. One of the following scopes is required: [contact:user.id:readonly].",
+			})
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	svc := NewLarkVerificationService(LarkVerificationConfig{
+		Enabled:   true,
+		AppID:     "cli_test",
+		AppSecret: "secret",
+		BaseURL:   srv.URL,
+		Client:    srv.Client(),
+	})
+
+	_, err := svc.ResolveRecipient(context.Background(), "alice@example.com")
+	if err == nil {
+		t.Fatal("ResolveRecipient returned nil error")
+	}
+	if !strings.Contains(err.Error(), "status=400") ||
+		!strings.Contains(err.Error(), "code=99991672") ||
+		!strings.Contains(err.Error(), "contact:user.id:readonly") {
+		t.Fatalf("error = %q, want status, code, and missing scope", err.Error())
+	}
+}
+
 func TestLarkVerificationResolveMobileFallsBackToUserDetailEmail(t *testing.T) {
 	var sawTokenAuth bool
 	var sawDetail bool
@@ -168,6 +209,60 @@ func TestLarkVerificationResolveMobileFallsBackToUserDetailEmail(t *testing.T) {
 	}
 }
 
+func TestLarkVerificationResolveMobileFallsBackToEnterpriseEmail(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			writeLarkTestJSON(t, w, map[string]any{
+				"code":                0,
+				"msg":                 "ok",
+				"tenant_access_token": "tenant-token",
+				"expire":              7200,
+			})
+		case "/open-apis/contact/v3/users/batch_get_id":
+			writeLarkTestJSON(t, w, map[string]any{
+				"code": 0,
+				"msg":  "success",
+				"data": map[string]any{
+					"user_list": []map[string]any{
+						{"user_id": "ou_alice", "mobile": "13800000000"},
+					},
+				},
+			})
+		case "/open-apis/contact/v3/users/ou_alice":
+			writeLarkTestJSON(t, w, map[string]any{
+				"code": 0,
+				"msg":  "success",
+				"data": map[string]any{
+					"user": map[string]any{
+						"enterprise_email": "Alice@Example.COM",
+						"name":             "Alice",
+					},
+				},
+			})
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	svc := NewLarkVerificationService(LarkVerificationConfig{
+		Enabled:   true,
+		AppID:     "cli_test",
+		AppSecret: "secret",
+		BaseURL:   srv.URL,
+		Client:    srv.Client(),
+	})
+
+	recipient, err := svc.ResolveRecipient(context.Background(), "13800000000")
+	if err != nil {
+		t.Fatalf("ResolveRecipient returned error: %v", err)
+	}
+	if recipient.Email != "alice@example.com" {
+		t.Fatalf("Email = %q, want normalized enterprise email", recipient.Email)
+	}
+}
+
 func TestLarkVerificationResolveEmailUsesBatchEmail(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -221,6 +316,52 @@ func TestLarkVerificationResolveEmailUsesBatchEmail(t *testing.T) {
 	}
 	if recipient.Email != "alice@example.com" {
 		t.Fatalf("Email = %q, want normalized email", recipient.Email)
+	}
+	if recipient.OpenID != "ou_alice" {
+		t.Fatalf("OpenID = %q, want ou_alice", recipient.OpenID)
+	}
+}
+
+func TestLarkVerificationResolveEmailUsesInputWhenBatchOmitsEmail(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			writeLarkTestJSON(t, w, map[string]any{
+				"code":                0,
+				"msg":                 "ok",
+				"tenant_access_token": "tenant-token",
+				"expire":              7200,
+			})
+		case "/open-apis/contact/v3/users/batch_get_id":
+			writeLarkTestJSON(t, w, map[string]any{
+				"code": 0,
+				"msg":  "success",
+				"data": map[string]any{
+					"user_list": []map[string]any{
+						{"user_id": "ou_alice"},
+					},
+				},
+			})
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	svc := NewLarkVerificationService(LarkVerificationConfig{
+		Enabled:   true,
+		AppID:     "cli_test",
+		AppSecret: "secret",
+		BaseURL:   srv.URL,
+		Client:    srv.Client(),
+	})
+
+	recipient, err := svc.ResolveRecipient(context.Background(), " Alice@Example.COM ")
+	if err != nil {
+		t.Fatalf("ResolveRecipient returned error: %v", err)
+	}
+	if recipient.Email != "alice@example.com" {
+		t.Fatalf("Email = %q, want normalized input email", recipient.Email)
 	}
 	if recipient.OpenID != "ou_alice" {
 		t.Fatalf("OpenID = %q, want ou_alice", recipient.OpenID)

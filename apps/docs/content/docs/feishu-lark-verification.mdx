@@ -1,0 +1,167 @@
+---
+title: Feishu/Lark verification setup
+description: Configure Feishu, Lark, or private OpenAPI deployments to deliver sign-in verification codes for self-hosted Multica.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+This guide is for self-host administrators. The goal is to add a Feishu/Lark verification-code delivery channel: users enter a work email or mobile number, then Multica sends the 6-digit sign-in code through the matching Feishu/Lark bot conversation. If `RESEND_API_KEY` is empty, the sign-in page only shows Feishu/Lark; if Resend is configured, email and Feishu/Lark are both shown.
+
+<Callout type="warning">
+Multica still uses email as the account identity. The Feishu/Lark channel only changes how the verification code is delivered. The matched Feishu/Lark user must have an app-visible email address, and that email must pass Multica's signup allowlist.
+</Callout>
+
+## Flow
+
+1. The user selects **Feishu/Lark** on the sign-in page.
+2. The user enters a work email or mobile number.
+3. The server resolves the matching Feishu/Lark user ID through the contact API.
+4. The server reads that user's `email`, falling back to `enterprise_email` when present.
+5. The server stores the verification code against that email identity.
+6. The server sends the code to the user through the app bot.
+7. The user enters the code in Multica to complete sign-in.
+
+## Feishu/Lark App
+
+Create a self-built app and configure:
+
+| Item | Requirement |
+|---|---|
+| App type | Self-built app |
+| Bot capability | Enabled, so the app can send verification messages |
+| App availability | Must include every member allowed to sign in with Feishu/Lark |
+| Contact visibility | Must include those members |
+| Permission release | Re-release the app after adding permissions |
+
+Private Feishu/Lark deployments use the same model, but `LARK_OPENAPI_BASE_URL` points to your private OpenAPI gateway. The gateway must support:
+
+- `/auth/v3/tenant_access_token/internal`
+- `/contact/v3/users/batch_get_id`
+- `/contact/v3/users/{user_id}`
+- `/im/v1/messages`
+
+## Required Permissions
+
+Permission names can vary slightly across Feishu, Lark, and private deployments. At the API capability level, the app needs:
+
+| Capability | Common scope | Purpose |
+|---|---|---|
+| Read user ID | `contact:user.id:readonly` | Resolve an `open_id` from an email or mobile number |
+| Read user email | `contact:user.email:readonly` | Read the `email` field |
+| Read enterprise email | `contact:user.employee:readonly` | Some tenants expose the email as `enterprise_email` |
+| Read user phone | `contact:user.phone:readonly` | Required when users enter mobile numbers |
+| Send bot messages | `im:message` or the send-message permission shown by the console | Deliver the verification code |
+
+<Callout type="info">
+If users will only enter email addresses, phone access is optional. If users can enter mobile numbers, the app must resolve the mobile number to a user and then read that user's email.
+</Callout>
+
+## Multica Environment
+
+Set these variables on the server:
+
+```bash
+LARK_VERIFICATION_ENABLED=true
+LARK_APP_ID=cli_xxxxxxxxxxxxxxxx
+LARK_APP_SECRET=xxxxxxxxxxxxxxxx
+LARK_OPENAPI_BASE_URL=https://open.feishu.cn/open-apis
+```
+
+Common base URLs:
+
+| Deployment | `LARK_OPENAPI_BASE_URL` |
+|---|---|
+| Public Feishu | `https://open.feishu.cn/open-apis` |
+| Public Lark | `https://open.larksuite.com/open-apis` |
+| Private Feishu/Lark | Your private OpenAPI gateway, for example `https://lark-openapi.company.internal/open-apis` |
+
+The value may include or omit `/open-apis`; the server normalizes it.
+
+Restart the server after changing these variables. The frontend reads `LARK_VERIFICATION_ENABLED` from `/api/config`, so no frontend rebuild is required.
+
+## Signup Allowlist
+
+The email resolved from Feishu/Lark still passes through Multica's signup restrictions:
+
+| Variable | Meaning |
+|---|---|
+| `ALLOWED_EMAILS` | Only listed emails can sign up |
+| `ALLOWED_EMAIL_DOMAINS` | Only listed domains can sign up |
+| `ALLOW_SIGNUP` | Allows self-serve signup when no explicit allowlist is set |
+
+For example:
+
+```bash
+ALLOW_SIGNUP=true
+ALLOWED_EMAIL_DOMAINS=company.com
+```
+
+This allows only new users with `@company.com` emails. If the matched Feishu/Lark user's email is outside that domain, first-time sign-in is rejected even if the verification message is delivered.
+
+## User Profile Requirements
+
+This is the most common source of failures.
+
+| Input | Feishu/Lark must provide |
+|---|---|
+| Email | The email must resolve to an app-visible user ID, and that user must be able to receive bot messages |
+| Mobile number | The mobile number must resolve to an app-visible user ID, and that user's profile must expose `email` or `enterprise_email` |
+
+The email and mobile number should belong to the same contact user. A common misconfiguration is that the email API echoes the email but returns no user ID, while the mobile-number API returns a user ID whose profile has an empty email. Multica cannot complete Feishu/Lark sign-in in either case.
+
+## Release and Restart Order
+
+Recommended order:
+
+1. Add the Feishu/Lark permissions.
+2. Confirm app availability includes the test user.
+3. Confirm the test user's profile has an email address.
+4. Publish or re-release the app.
+5. Set the Multica `LARK_*` variables.
+6. Restart the Multica server.
+7. Open the sign-in page and test the Feishu/Lark channel.
+
+<Callout type="warning">
+The server caches the Feishu/Lark tenant token in process. After changing and releasing app permissions, restart the Multica server before retesting.
+</Callout>
+
+## Test Steps
+
+1. Open the Multica sign-in page.
+2. Select **Feishu/Lark**.
+3. Prefer testing with a mobile number first. This verifies both mobile-to-user resolution and user-email lookup.
+4. Enter the code delivered by the bot.
+5. Test with the email address as well, confirming it resolves to the same visible user.
+
+For production, configure Resend if you want email verification as a fallback sign-in channel and as a way to isolate signup allowlist issues. If Resend is not configured, the sign-in page only shows Feishu/Lark.
+
+## Common Errors
+
+| Page error | Meaning | What to check |
+|---|---|---|
+| `Feishu/Lark verification is not configured` | The server has not enabled the channel | Check `LARK_VERIFICATION_ENABLED=true`, `LARK_APP_ID`, `LARK_APP_SECRET`, then restart the server |
+| `Feishu/Lark user not found` | The input did not resolve to a messageable user ID | Check app availability, contact visibility, whether the email/mobile belongs to a contact user, and whether the app was re-released |
+| `Feishu/Lark user email is unavailable` | A user ID was found, but no email was visible | Add `email` or `enterprise_email` to the user profile; grant email or employee-info permission; re-release the app and restart the server |
+| `could not send a Feishu/Lark verification code` | The user was resolved, but message delivery failed | Check bot capability, send-message permission, app availability, and private gateway compatibility for `/im/v1/messages` |
+| `please wait before requesting another code` | Rate limit | Wait before requesting again |
+
+## Production Checklist
+
+- `LARK_VERIFICATION_ENABLED=true`
+- `LARK_APP_ID` and `LARK_APP_SECRET` come from the same self-built app
+- `LARK_OPENAPI_BASE_URL` matches public Feishu, public Lark, or your private gateway
+- Bot capability is enabled
+- User ID, email, phone, and message permissions are granted as needed
+- App permission changes have been released
+- Multica server has been restarted
+- App availability includes the sign-in user
+- Contact visibility includes the sign-in user
+- The sign-in user's profile exposes `email` or `enterprise_email`
+- The resolved email passes `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS`
+- If a fallback sign-in path is required, Resend is configured and email verification is visible
+
+## Related Pages
+
+- [Environment variables](/environment-variables)
+- [Sign-in and signup configuration](/auth-setup)
+- [Troubleshooting](/troubleshooting)

@@ -42,11 +42,11 @@ Multica uses [Resend](https://resend.com/) to send verification codes and invite
 | `RESEND_API_KEY` | empty | Resend API key |
 | `RESEND_FROM_EMAIL` | `noreply@multica.ai` | Sender address (must be a domain verified in your Resend account) |
 
-**Behavior when `RESEND_API_KEY` is unset**: the server does not error, but every email that should have been sent (verification codes, invite links) **is written to the server's stdout only**. Convenient for local development — copy the code out of the server logs; **in production, forgetting to set this creates a silent black hole**, with users never receiving email and no error surfaced.
+**Behavior when `RESEND_API_KEY` is unset**: the server does not error, but every email that should have been sent (verification codes, invite links) **is written to the server's stdout only**. If Feishu/Lark verification is configured, the sign-in page hides the email channel and only shows Feishu/Lark. If no other sign-in channel is configured, local development can still copy codes from the server logs.
 
 ## Feishu/Lark verification configuration
 
-Optional. This adds a Feishu/Lark verification-code delivery channel while keeping email verification available.
+Optional. This adds a Feishu/Lark verification-code delivery channel. When `RESEND_API_KEY` is empty, the sign-in page only shows Feishu/Lark; when Resend is configured, email and Feishu/Lark are both shown.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -55,7 +55,7 @@ Optional. This adds a Feishu/Lark verification-code delivery channel while keepi
 | `LARK_APP_SECRET` | empty | Self-built Feishu/Lark app secret |
 | `LARK_OPENAPI_BASE_URL` | `https://open.feishu.cn/open-apis` | OpenAPI base URL. Use `https://open.larksuite.com/open-apis` for public Lark, or your private OpenAPI gateway for private deployments |
 
-The base URL may include or omit `/open-apis`; the server normalizes it. Full setup and permission notes are in [Sign-in and signup configuration → Feishu/Lark verification channel](/auth-setup#feishulark-verification-channel).
+The base URL may include or omit `/open-apis`; the server normalizes it. For the full setup checklist, required permissions, user-profile requirements, and troubleshooting steps, see [Feishu/Lark verification setup](/feishu-lark-verification).
 
 ## Google OAuth configuration
 

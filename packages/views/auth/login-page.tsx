@@ -58,6 +58,8 @@ interface LoginPageProps {
   onTokenObtained?: () => void;
   /** Override Google login handler (e.g. desktop opens browser externally). When provided, renders the Google button even if `google` config is omitted. */
   onGoogleLogin?: () => void;
+  /** Controls whether the email verification channel is shown on the sign-in form. */
+  emailVerificationEnabled?: boolean;
   /** Enables the Feishu/Lark verification channel alongside email. */
   larkVerificationEnabled?: boolean;
   /** Slot rendered at the bottom of the sign-in card, below the
@@ -108,13 +110,17 @@ export function LoginPage({
   cliCallback,
   onTokenObtained,
   onGoogleLogin,
+  emailVerificationEnabled = true,
   larkVerificationEnabled = false,
   extra,
 }: LoginPageProps) {
   const { t } = useT("auth");
   const qc = useQueryClient();
+  const emailChannelEnabled = emailVerificationEnabled || !larkVerificationEnabled;
+  const showChannelSwitcher = emailChannelEnabled && larkVerificationEnabled;
+  const defaultChannel: VerificationChannel = emailChannelEnabled ? "email" : "lark";
   const [step, setStep] = useState<"email" | "code" | "cli_confirm">("email");
-  const [channel, setChannel] = useState<VerificationChannel>("email");
+  const [channel, setChannel] = useState<VerificationChannel>(defaultChannel);
   const [email, setEmail] = useState("");
   const [verificationId, setVerificationId] = useState<string | null>(null);
   const [code, setCode] = useState("");
@@ -125,6 +131,21 @@ export function LoginPage({
   // Tracks how the existing session was detected so handleCliAuthorize
   // uses the matching token source (cookie → issueCliToken, localStorage → direct).
   const authSourceRef = useRef<"cookie" | "localStorage">("cookie");
+
+  useEffect(() => {
+    if (step !== "email") return;
+    if (channel === "email" && !emailChannelEnabled && larkVerificationEnabled) {
+      setChannel("lark");
+      setError("");
+      setVerificationId(null);
+      return;
+    }
+    if (channel === "lark" && !larkVerificationEnabled && emailChannelEnabled) {
+      setChannel("email");
+      setError("");
+      setVerificationId(null);
+    }
+  }, [channel, emailChannelEnabled, larkVerificationEnabled, step]);
 
   // Check for existing session when CLI callback is present.
   // Prioritises cookie auth (= current browser session) to avoid authorising
@@ -456,7 +477,7 @@ export function LoginPage({
         </CardHeader>
         <CardContent>
           <form id="login-form" onSubmit={handleSendCode} className="space-y-4">
-            {larkVerificationEnabled && (
+            {showChannelSwitcher && (
               <div
                 role="radiogroup"
                 aria-label={t(($) => $.signin.channel_label)}

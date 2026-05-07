@@ -304,7 +304,7 @@ export class ApiClient {
     if (!res.ok) {
       if (res.status === 401) this.handleUnauthorized();
       const { message, body } = await this.parseErrorBody(res, `API error: ${res.status} ${res.statusText}`);
-      const logLevel = res.status === 404 ? "warn" : "error";
+      const logLevel = res.status === 401 ? "info" : res.status < 500 ? "warn" : "error";
       this.logger[logLevel](`← ${res.status} ${path}`, { rid, duration: `${Date.now() - start}ms`, error: message });
       throw new ApiError(message, res.status, res.statusText, body);
     }
@@ -876,6 +876,7 @@ export class ApiClient {
   async getConfig(): Promise<{
     cdn_domain: string;
     allow_signup: boolean;
+    email_verification_enabled?: boolean;
     google_client_id?: string;
     lark_verification_enabled?: boolean;
     posthog_key?: string;

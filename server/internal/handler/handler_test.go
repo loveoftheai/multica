@@ -1653,6 +1653,31 @@ func TestSendCodeLarkRejectsUnavailableEmail(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "email") {
 		t.Fatalf("SendCode (lark unavailable email): expected email guidance, got %s", w.Body.String())
 	}
+	if !strings.Contains(w.Body.String(), "configured") {
+		t.Fatalf("SendCode (lark unavailable email): expected configured-email guidance, got %s", w.Body.String())
+	}
+}
+
+func TestSendCodeLarkRejectsUnknownRecipientWithGuidance(t *testing.T) {
+	fake := &fakeLarkVerification{resolveErr: service.ErrLarkRecipientNotFound}
+	withFakeLarkVerification(t, fake)
+
+	w := httptest.NewRecorder()
+	var buf bytes.Buffer
+	json.NewEncoder(&buf).Encode(map[string]string{
+		"identifier": "missing@example.com",
+		"channel":    "lark",
+	})
+	req := httptest.NewRequest("POST", "/auth/send-code", &buf)
+	req.Header.Set("Content-Type", "application/json")
+
+	testHandler.SendCode(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("SendCode (lark unknown recipient): expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "Feishu/Lark user not found") {
+		t.Fatalf("SendCode (lark unknown recipient): expected actionable guidance, got %s", w.Body.String())
+	}
 }
 
 func TestVerifyCode(t *testing.T) {

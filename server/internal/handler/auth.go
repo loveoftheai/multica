@@ -324,9 +324,9 @@ func (h *Handler) sendLarkCode(w http.ResponseWriter, r *http.Request, identifie
 		case errors.Is(err, service.ErrLarkVerificationNotConfigured):
 			writeError(w, http.StatusBadRequest, "Feishu/Lark verification is not configured")
 		case errors.Is(err, service.ErrLarkRecipientEmailUnavailable):
-			writeError(w, http.StatusBadGateway, "Feishu/Lark user email is unavailable. Ask the administrator to enable email field access or use email verification.")
+			writeError(w, http.StatusBadGateway, "Feishu/Lark user email is unavailable. Check that the matched user has an email configured and visible to this app, or use email verification.")
 		case errors.Is(err, service.ErrLarkRecipientNotFound):
-			writeError(w, http.StatusBadRequest, "could not send a Feishu/Lark verification code")
+			writeError(w, http.StatusBadRequest, "Feishu/Lark user not found. Check that the email or mobile belongs to a user in the tenant and is visible to this app.")
 		default:
 			slog.Error("failed to resolve lark verification recipient", "identifier", identifier, "error", err)
 			writeError(w, http.StatusBadGateway, "could not send a Feishu/Lark verification code")

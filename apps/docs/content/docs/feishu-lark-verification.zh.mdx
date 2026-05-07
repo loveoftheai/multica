@@ -1,0 +1,167 @@
+---
+title: 飞书/Lark 验证码配置手册
+description: 自部署 Multica 时配置飞书、Lark 或私有化 OpenAPI 投递登录验证码。
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+这份手册面向自部署管理员。目标是：新增「飞书/Lark」验证码投递渠道；用户输入工作邮箱或手机号后，Multica 通过飞书/Lark 机器人把 6 位验证码发给对应成员。若 `RESEND_API_KEY` 为空，登录页只显示飞书/Lark；若 Resend 已配置，Email 和飞书/Lark 两个渠道同时显示。
+
+<Callout type="warning">
+Multica 的账号主键仍然是邮箱。飞书/Lark 渠道只是验证码投递方式，不会把手机号或 `open_id` 当成 Multica 账号身份。匹配到的飞书/Lark 成员必须有应用可见的邮箱，并且这个邮箱要通过 Multica 的注册白名单。
+</Callout>
+
+## 工作流程
+
+1. 用户在登录页选择「飞书/Lark」。
+2. 用户输入工作邮箱或手机号。
+3. Server 调用飞书/Lark 通讯录接口解析成员 ID。
+4. Server 读取该成员的 `email`，必要时 fallback 到 `enterprise_email`。
+5. Server 把验证码保存到这个邮箱身份上。
+6. Server 用应用机器人向该成员发送验证码。
+7. 用户回到 Multica 输入验证码完成登录。
+
+## 飞书/Lark 应用准备
+
+创建一个自建应用，并完成以下配置：
+
+| 配置项 | 要求 |
+|---|---|
+| 应用类型 | 自建应用 |
+| 机器人能力 | 开启，用于向用户发送验证码消息 |
+| 可用范围 | 必须包含所有允许用飞书/Lark 登录 Multica 的成员 |
+| 通讯录权限范围 | 必须能看到这些成员 |
+| 权限发布 | 每次新增权限后都要发布或重新发布应用版本 |
+
+私有化飞书/Lark 的要求相同，只是 `LARK_OPENAPI_BASE_URL` 指向私有 OpenAPI 网关。该网关需要兼容这些路径：
+
+- `/auth/v3/tenant_access_token/internal`
+- `/contact/v3/users/batch_get_id`
+- `/contact/v3/users/{user_id}`
+- `/im/v1/messages`
+
+## 必要权限
+
+不同飞书/Lark 版本、私有化网关和后台界面的权限名称可能略有差异。按接口能力看，至少要覆盖下面这些权限：
+
+| 能力 | 常见 scope | 用途 |
+|---|---|---|
+| 获取用户 ID | `contact:user.id:readonly` | 通过邮箱或手机号解析 `open_id` |
+| 获取用户邮箱 | `contact:user.email:readonly` | 读取 `email` 字段 |
+| 获取企业邮箱 | `contact:user.employee:readonly` | 某些租户把邮箱放在 `enterprise_email` |
+| 获取手机号 | `contact:user.phone:readonly` | 使用手机号作为登录输入时需要 |
+| 发送机器人消息 | `im:message` 或后台提示的发送消息权限 | 向用户发送验证码 |
+
+<Callout type="info">
+如果只打算让用户输入邮箱登录，手机号权限不是必需的；如果要支持输入手机号，必须能通过手机号解析到成员，并能继续读取这个成员的邮箱。
+</Callout>
+
+## Multica 环境变量
+
+在 server 环境中设置：
+
+```bash
+LARK_VERIFICATION_ENABLED=true
+LARK_APP_ID=cli_xxxxxxxxxxxxxxxx
+LARK_APP_SECRET=xxxxxxxxxxxxxxxx
+LARK_OPENAPI_BASE_URL=https://open.feishu.cn/open-apis
+```
+
+Base URL 常用值：
+
+| 部署形态 | `LARK_OPENAPI_BASE_URL` |
+|---|---|
+| 公网飞书 | `https://open.feishu.cn/open-apis` |
+| 公网 Lark | `https://open.larksuite.com/open-apis` |
+| 私有化飞书/Lark | 私有 OpenAPI 网关，例如 `https://lark-openapi.company.internal/open-apis` |
+
+`/open-apis` 可以带也可以不带，server 会自动规范化。
+
+配置完成后重启 server。前端通过 `/api/config` 读取是否启用飞书/Lark 渠道，不需要重建前端镜像。
+
+## 注册白名单
+
+飞书/Lark 解析出的邮箱还会继续经过 Multica 的注册限制：
+
+| 变量 | 说明 |
+|---|---|
+| `ALLOWED_EMAILS` | 只允许列表里的邮箱首次注册 |
+| `ALLOWED_EMAIL_DOMAINS` | 只允许指定域名首次注册 |
+| `ALLOW_SIGNUP` | 没有显式白名单时是否允许自助注册 |
+
+例如：
+
+```bash
+ALLOW_SIGNUP=true
+ALLOWED_EMAIL_DOMAINS=company.com
+```
+
+这表示只允许 `@company.com` 的新用户首次注册。飞书/Lark 成员的邮箱如果不是这个域名，即使验证码发送成功，首次登录也会被拒绝。
+
+## 成员资料要求
+
+这是最容易配错的地方。
+
+| 输入方式 | 飞书/Lark 侧必须满足 |
+|---|---|
+| 输入邮箱 | 这个邮箱必须能解析到应用可见成员 ID，并且该成员可以接收机器人消息 |
+| 输入手机号 | 这个手机号必须能解析到应用可见成员 ID，且该成员资料里有应用可见的 `email` 或 `enterprise_email` |
+
+邮箱和手机号需要落在同一个通讯录成员上。常见错误是：邮箱能被接口回显，但没有返回成员 ID；手机号能解析到成员 ID，但该成员资料里的邮箱为空。这两种情况 Multica 都不能完成飞书/Lark 登录。
+
+## 发布和重启顺序
+
+推荐顺序：
+
+1. 在飞书/Lark 后台开通权限。
+2. 确认应用可用范围包含测试成员。
+3. 确认测试成员资料里已填写邮箱。
+4. 发布或重新发布应用版本。
+5. 设置 Multica 的 `LARK_*` 环境变量。
+6. 重启 Multica server。
+7. 打开登录页，选择「飞书/Lark」测试。
+
+<Callout type="warning">
+飞书/Lark 的 tenant token 会在 server 进程内缓存。新增权限并发布后，如果马上测试仍然像旧权限一样失败，先重启 Multica server。
+</Callout>
+
+## 测试步骤
+
+1. 打开 Multica 登录页。
+2. 选择「飞书/Lark」。
+3. 优先用手机号测试。手机号路径能同时验证「手机号解析成员 ID」和「读取成员邮箱」。
+4. 收到机器人消息后，把验证码填回 Multica。
+5. 再用邮箱测试，确认邮箱也能解析到同一个可见成员。
+
+生产环境建议配置 Resend，让 Email 验证码作为故障恢复通道，也方便确认 Multica 的注册白名单是否正确。若不配置 Resend，登录页会只显示飞书/Lark。
+
+## 常见错误
+
+| 页面错误 | 含义 | 排查方向 |
+|---|---|---|
+| `Feishu/Lark verification is not configured` | Server 没启用飞书/Lark 渠道 | 检查 `LARK_VERIFICATION_ENABLED=true`、`LARK_APP_ID`、`LARK_APP_SECRET`，然后重启 server |
+| `Feishu/Lark user not found` | 输入值没有解析到可发消息的成员 ID | 检查邮箱/手机号是否属于应用可见范围内的成员；邮箱是否绑定在通讯录成员上；应用是否已发布 |
+| `Feishu/Lark user email is unavailable` | 已找到成员 ID，但读不到邮箱 | 给该成员补 `email` 或 `enterprise_email`；开通邮箱/受雇信息权限；发布应用后重启 server |
+| `could not send a Feishu/Lark verification code` | 解析成员后发送消息失败 | 检查机器人能力、消息发送权限、用户是否在应用可用范围内、私有 OpenAPI 网关是否兼容 `/im/v1/messages` |
+| `please wait before requesting another code` | 请求过快触发限流 | 等待一会儿再请求 |
+
+## 上线前检查清单
+
+- `LARK_VERIFICATION_ENABLED=true`
+- `LARK_APP_ID` / `LARK_APP_SECRET` 来自同一个自建应用
+- `LARK_OPENAPI_BASE_URL` 对应正确部署形态：公网飞书、公网 Lark 或私有化网关
+- 应用机器人能力已开启
+- 用户 ID、邮箱、手机号、消息发送权限已开通
+- 权限变更后应用已发布
+- Multica server 已重启
+- 应用可用范围包含登录用户
+- 通讯录权限范围包含登录用户
+- 登录用户资料里有 `email` 或 `enterprise_email`
+- 解析出的邮箱满足 `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS`
+- 如需备用登录方式，Resend 已配置，Email 验证码渠道可见
+
+## 相关配置页
+
+- [环境变量](/environment-variables)
+- [登录与注册配置](/auth-setup)
+- [故障排查](/troubleshooting)

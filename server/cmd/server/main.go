@@ -124,7 +124,11 @@ func main() {
 		slog.Warn("JWT_SECRET is not set — using insecure default. Set JWT_SECRET for production use.")
 	}
 	if os.Getenv("RESEND_API_KEY") == "" {
-		slog.Warn("RESEND_API_KEY is not set — email verification codes will be printed to the log instead of emailed.")
+		if service.LarkVerificationConfiguredFromEnv() {
+			slog.Warn("RESEND_API_KEY is not set — email sign-in is hidden on the web login page while Feishu/Lark verification is configured; direct email sends will print codes to the log.")
+		} else {
+			slog.Warn("RESEND_API_KEY is not set — email verification codes will be printed to the log instead of emailed.")
+		}
 	}
 	if os.Getenv("MULTICA_DEV_VERIFICATION_CODE") != "" {
 		if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {

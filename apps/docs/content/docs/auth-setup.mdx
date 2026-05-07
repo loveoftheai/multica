@@ -25,11 +25,13 @@ The user enters an email on the sign-in page → the server sends a 6-digit code
 
 4. Restart the server
 
-**What happens if you don't set `RESEND_API_KEY`**: the server doesn't error, but **every email that should have been sent is written to the server's stdout only**. Handy for local development (copy the code from the logs); in production it's a black hole.
+**What happens if you don't set `RESEND_API_KEY`**: the server doesn't error, but **every email that should have been sent is written to the server's stdout only**. If the Feishu/Lark channel is also configured, the sign-in page hides the email channel and only shows Feishu/Lark. If no other sign-in channel is configured, local development can still copy codes from the logs.
 
 ## Feishu/Lark verification channel
 
-Optional. This adds a Feishu/Lark tab on the sign-in form while keeping the existing email verification flow available.
+Optional. This adds a Feishu/Lark tab on the sign-in form. If `RESEND_API_KEY` is empty, the sign-in page only shows Feishu/Lark; if Resend is configured, email and Feishu/Lark are both shown.
+
+For a complete setup checklist, required permissions, user-profile requirements, and common errors, see [Feishu/Lark verification setup](/feishu-lark-verification).
 
 The user enters a work email or mobile number → Multica resolves the matching Feishu/Lark user → stores the login code against that user's email → sends the code as a Feishu/Lark IM → the user enters the code in Multica.
 
@@ -52,7 +54,7 @@ Base URL examples:
 
 Bare hosts are accepted too: `https://open.feishu.cn` is normalized to `https://open.feishu.cn/open-apis`.
 
-**Takes effect at runtime**: the frontend reads `LARK_VERIFICATION_ENABLED` via `/api/config`. After changing these variables, restart the server; no frontend rebuild is required.
+**Takes effect at runtime**: the frontend reads `LARK_VERIFICATION_ENABLED` and whether the email channel should be shown via `/api/config`. After changing these variables, restart the server; no frontend rebuild is required.
 
 <Callout type="warning">
 The matched Feishu/Lark user must have an email visible to the app. Multica still uses `user.email` as the canonical account identity. If the tenant or private deployment hides the email field from app APIs, users must use the email channel or the administrator must grant the app access to that field.

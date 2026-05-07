@@ -59,6 +59,8 @@ function LoginPageContent() {
   const qc = useQueryClient();
   const { t } = useT("auth");
   const googleClientId = useConfigStore((state) => state.googleClientId);
+  const authConfigLoaded = useConfigStore((state) => state.authConfigLoaded);
+  const emailVerificationEnabled = useConfigStore((state) => state.emailVerificationEnabled);
   const larkVerificationEnabled = useConfigStore((state) => state.larkVerificationEnabled);
   const user = useAuthStore((s) => s.user);
   const isLoading = useAuthStore((s) => s.isLoading);
@@ -186,9 +188,18 @@ function LoginPageContent() {
     );
   }
 
+  if (!authConfigLoaded) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
   return (
     <LoginPage
       onSuccess={handleSuccess}
+      emailVerificationEnabled={emailVerificationEnabled}
       larkVerificationEnabled={larkVerificationEnabled}
       google={
         googleClientId

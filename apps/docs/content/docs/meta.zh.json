@@ -29,6 +29,7 @@
     "---自部署运维---",
     "environment-variables",
     "auth-setup",
+    "feishu-lark-verification",
     "troubleshooting",
     "---参考---",
     "cli",

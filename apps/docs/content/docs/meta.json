@@ -30,6 +30,7 @@
     "---Self-hosting & ops---",
     "environment-variables",
     "auth-setup",
+    "feishu-lark-verification",
     "troubleshooting",
     "---Reference---",
     "cli",

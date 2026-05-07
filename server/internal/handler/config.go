@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/multica-ai/multica/server/internal/service"
 )
@@ -12,9 +13,10 @@ type AppConfig struct {
 	// Public auth config consumed by the web app at runtime so self-hosted
 	// deployments do not need to rebuild the frontend image when operators
 	// toggle signup or wire Google OAuth.
-	AllowSignup             bool   `json:"allow_signup"`
-	GoogleClientID          string `json:"google_client_id,omitempty"`
-	LarkVerificationEnabled bool   `json:"lark_verification_enabled"`
+	AllowSignup              bool   `json:"allow_signup"`
+	EmailVerificationEnabled bool   `json:"email_verification_enabled"`
+	GoogleClientID           string `json:"google_client_id,omitempty"`
+	LarkVerificationEnabled  bool   `json:"lark_verification_enabled"`
 
 	// PostHog public config for the frontend. The key is the same Project
 	// API Key the backend uses; returning it here (instead of baking it
@@ -30,10 +32,12 @@ type AppConfig struct {
 // sign-in button and signup UI. Only add fields here that are safe to expose
 // to anonymous callers — never user- or tenant-scoped data.
 func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
+	larkConfigured := service.LarkVerificationConfiguredFromEnv()
 	config := AppConfig{
-		AllowSignup:             os.Getenv("ALLOW_SIGNUP") != "false",
-		GoogleClientID:          os.Getenv("GOOGLE_CLIENT_ID"),
-		LarkVerificationEnabled: service.LarkVerificationConfiguredFromEnv(),
+		AllowSignup:              os.Getenv("ALLOW_SIGNUP") != "false",
+		EmailVerificationEnabled: emailVerificationEnabledFromEnv(larkConfigured),
+		GoogleClientID:           os.Getenv("GOOGLE_CLIENT_ID"),
+		LarkVerificationEnabled:  larkConfigured,
 	}
 	if h.Storage != nil {
 		config.CdnDomain = h.Storage.CdnDomain()
@@ -50,4 +54,8 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, config)
+}
+
+func emailVerificationEnabledFromEnv(larkConfigured bool) bool {
+	return strings.TrimSpace(os.Getenv("RESEND_API_KEY")) != "" || !larkConfigured
 }

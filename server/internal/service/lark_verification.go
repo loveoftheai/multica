@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -97,8 +98,10 @@ func (s *LarkVerificationService) ResolveRecipient(ctx context.Context, identifi
 	}
 
 	payload := larkBatchGetIDRequest{}
+	queriedEmail := ""
 	if strings.Contains(identifier, "@") {
-		payload.Emails = []string{strings.ToLower(identifier)}
+		queriedEmail = strings.ToLower(identifier)
+		payload.Emails = []string{queriedEmail}
 	} else {
 		payload.Mobiles = []string{identifier}
 	}
@@ -117,6 +120,9 @@ func (s *LarkVerificationService) ResolveRecipient(ctx context.Context, identifi
 	user := resp.Data.UserList[0]
 	openID := strings.TrimSpace(user.UserID)
 	email := strings.ToLower(strings.TrimSpace(user.Email))
+	if email == "" && queriedEmail != "" {
+		email = queriedEmail
+	}
 	if email == "" {
 		email, err = s.userEmail(ctx, token, openID)
 		if err != nil {
@@ -180,6 +186,9 @@ func (s *LarkVerificationService) userEmail(ctx context.Context, token, openID s
 		return "", fmt.Errorf("lark user detail failed: code=%d msg=%s", resp.Code, resp.Msg)
 	}
 	email := strings.ToLower(strings.TrimSpace(resp.Data.User.Email))
+	if email == "" {
+		email = strings.ToLower(strings.TrimSpace(resp.Data.User.EnterpriseEmail))
+	}
 	if email == "" {
 		email = strings.ToLower(strings.TrimSpace(resp.Data.Email))
 	}
@@ -254,12 +263,28 @@ func (s *LarkVerificationService) doJSON(ctx context.Context, method, endpoint, 
 	defer res.Body.Close()
 
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("lark api returned status %d", res.StatusCode)
+		return larkHTTPStatusError(res)
 	}
 	if out == nil {
 		return nil
 	}
 	return json.NewDecoder(res.Body).Decode(out)
+}
+
+func larkHTTPStatusError(res *http.Response) error {
+	body, err := io.ReadAll(io.LimitReader(res.Body, 4096))
+	if err != nil {
+		return fmt.Errorf("lark api returned status=%d; failed to read error body: %w", res.StatusCode, err)
+	}
+
+	var apiErr larkAPIResponse
+	if err := json.Unmarshal(body, &apiErr); err == nil && (apiErr.Code != 0 || apiErr.Msg != "") {
+		return fmt.Errorf("lark api returned status=%d code=%d msg=%s", res.StatusCode, apiErr.Code, apiErr.Msg)
+	}
+	if len(body) == 0 {
+		return fmt.Errorf("lark api returned status=%d", res.StatusCode)
+	}
+	return fmt.Errorf("lark api returned status=%d body=%s", res.StatusCode, strings.TrimSpace(string(body)))
 }
 
 func normalizeLarkOpenAPIBaseURL(raw string) string {
@@ -318,7 +343,8 @@ type larkUserDetailResponse struct {
 	Data struct {
 		Email string `json:"email"`
 		User  struct {
-			Email string `json:"email"`
+			Email           string `json:"email"`
+			EnterpriseEmail string `json:"enterprise_email"`
 		} `json:"user"`
 	} `json:"data"`
 }

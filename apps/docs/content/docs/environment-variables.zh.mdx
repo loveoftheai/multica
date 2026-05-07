@@ -42,11 +42,11 @@ Multica 用 [Resend](https://resend.com/) 发验证码和邀请邮件。
 | `RESEND_API_KEY` | 空 | Resend API key |
 | `RESEND_FROM_EMAIL` | `noreply@multica.ai` | 发件地址（必须是 Resend 账号已验证的域名）|
 
-**不设 `RESEND_API_KEY` 时的行为**：server 不会报错，但所有本该发出去的邮件（验证码、邀请链接）**只打到 server 的 stdout**。本地开发时方便——你从 server 日志里抄验证码；**生产环境忘记设就是黑洞**，用户收不到邮件也没任何错误提示。
+**不设 `RESEND_API_KEY` 时的行为**：server 不会报错，但所有本该发出去的邮件（验证码、邀请链接）**只打到 server 的 stdout**。如果飞书/Lark 渠道已配置，登录页会隐藏 Email 渠道，只显示飞书/Lark；如果没有其它登录渠道，本地开发仍可从 server 日志里抄验证码。
 
 ## 怎么配飞书/Lark 验证码
 
-可选。开启后增加飞书/Lark 验证码投递渠道，同时保留 Email 验证码登录。
+可选。开启后增加飞书/Lark 验证码投递渠道。`RESEND_API_KEY` 为空时，登录页只显示飞书/Lark；Resend 已配置时，Email 和飞书/Lark 两个渠道同时显示。
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
@@ -55,7 +55,7 @@ Multica 用 [Resend](https://resend.com/) 发验证码和邀请邮件。
 | `LARK_APP_SECRET` | 空 | 自建飞书/Lark 应用 secret |
 | `LARK_OPENAPI_BASE_URL` | `https://open.feishu.cn/open-apis` | OpenAPI base URL。公网 Lark 用 `https://open.larksuite.com/open-apis`，私有化部署填你的私有 OpenAPI 网关 |
 
-Base URL 可以带或不带 `/open-apis`，server 会自动规范化。完整配置和权限注意事项见 [登录与注册配置 → 飞书/Lark 验证码渠道](/auth-setup#飞书lark-验证码渠道)。
+Base URL 可以带或不带 `/open-apis`，server 会自动规范化。完整配置、权限清单、成员资料要求和排障步骤见 [飞书/Lark 验证码配置手册](/feishu-lark-verification)。
 
 ## 怎么配 Google OAuth
 

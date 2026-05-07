@@ -6,6 +6,68 @@ afterEach(() => {
 });
 
 describe("ApiClient", () => {
+  it("logs unauthorized responses as info instead of errors", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: "missing authorization" }), {
+          status: 401,
+          statusText: "Unauthorized",
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+
+    const client = new ApiClient("https://api.example.test", { logger });
+
+    await expect(client.getMe()).rejects.toMatchObject({
+      status: 401,
+      message: "missing authorization",
+    });
+    expect(logger.info).toHaveBeenCalledWith(
+      "← 401 /api/me",
+      expect.objectContaining({ error: "missing authorization" }),
+    );
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it("logs client validation responses as warnings instead of errors", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: "Feishu/Lark user not found" }), {
+          status: 400,
+          statusText: "Bad Request",
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+
+    const client = new ApiClient("https://api.example.test", { logger });
+
+    await expect(client.sendCode({ identifier: "missing@example.com", channel: "lark" })).rejects.toMatchObject({
+      status: 400,
+      message: "Feishu/Lark user not found",
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      "← 400 /auth/send-code",
+      expect.objectContaining({ error: "Feishu/Lark user not found" }),
+    );
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
   it("preserves HTTP status on failed requests", async () => {
     vi.stubGlobal(
       "fetch",
