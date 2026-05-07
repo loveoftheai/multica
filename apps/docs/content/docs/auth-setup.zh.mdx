@@ -6,7 +6,7 @@ description: 配 Email 验证码登录、Google OAuth、注册白名单和本地
 import { Callout } from "fumadocs-ui/components/callout";
 import { Mermaid } from "@/components/mermaid";
 
-Multica 支持两种登录方式：**Email + 验证码**（默认）和 **Google OAuth**（可选）。登录成功后 server 签发一个 30 天有效期的 JWT cookie。这一页讲怎么配、怎么限制谁能注册、以及本地测试验证码怎么安全使用。
+Multica 支持 **Email + 验证码**（默认）、**飞书/Lark 验证码投递**（可选）和 **Google OAuth**（可选）。登录成功后 server 签发一个 30 天有效期的 JWT cookie。这一页讲怎么配、怎么限制谁能注册、以及本地测试验证码怎么安全使用。
 
 上面用到的环境变量的清单见 [环境变量](/environment-variables)；token 怎么用、生命周期细节见 [认证与令牌](/auth-tokens)。
 
@@ -26,6 +26,37 @@ Multica 支持两种登录方式：**Email + 验证码**（默认）和 **Google
 4. 重启 server
 
 **不配 `RESEND_API_KEY` 的后果**：server 不报错，但**所有本该发出去的邮件只打到 server 的 stdout**。本地开发方便（你从日志抄验证码），生产环境等于黑洞。
+
+## 飞书/Lark 验证码渠道
+
+可选。开启后登录表单会多出「飞书/Lark」渠道，同时原有 Email 验证码登录仍然保留。
+
+用户输入工作邮箱或手机号 → Multica 解析匹配的飞书/Lark 用户 → 用该用户邮箱保存登录验证码 → 通过飞书/Lark IM 发验证码 → 用户在 Multica 输入验证码完成登录。
+
+创建一个自建飞书/Lark 应用，给它配置用户查询、读取匹配用户邮箱、发送消息所需的权限，然后设置：
+
+```bash
+LARK_VERIFICATION_ENABLED=true
+LARK_APP_ID=cli_xxxxxxxxxxxxxxxx
+LARK_APP_SECRET=xxxxxxxxxxxxxxxx
+LARK_OPENAPI_BASE_URL=https://open.feishu.cn/open-apis
+```
+
+Base URL 示例：
+
+| 部署形态 | `LARK_OPENAPI_BASE_URL` |
+|---|---|
+| 公网飞书 | `https://open.feishu.cn/open-apis`（默认） |
+| 公网 Lark | `https://open.larksuite.com/open-apis` |
+| 私有化飞书/Lark | 你的私有 OpenAPI 网关地址，例如 `https://lark-openapi.company.internal/open-apis` |
+
+只填裸 host 也可以：`https://open.feishu.cn` 会被规范化为 `https://open.feishu.cn/open-apis`。
+
+**热生效**：前端通过 `/api/config` 读取 `LARK_VERIFICATION_ENABLED`。改完这些变量后重启 server 即可，不需要重建前端镜像。
+
+<Callout type="warning">
+匹配到的飞书/Lark 用户必须有应用可见的邮箱。Multica 仍然使用 `user.email` 作为账号的标准身份。如果租户或私有化环境不向应用 API 暴露邮箱字段，用户需要走 Email 渠道，或管理员给应用开放该字段权限。
+</Callout>
 
 ## 固定本地测试验证码
 

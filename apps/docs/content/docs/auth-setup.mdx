@@ -6,7 +6,7 @@ description: Configure email + verification code sign-in, Google OAuth, signup a
 import { Callout } from "fumadocs-ui/components/callout";
 import { Mermaid } from "@/components/mermaid";
 
-Multica supports two sign-in methods: **email + verification code** (default) and **Google OAuth** (optional). On successful sign-in, the server issues a JWT cookie with a 30-day lifetime. This page covers how to configure each method, how to restrict who can sign up, and the single biggest trap for self-hosted deployments.
+Multica supports **email + verification code** (default), **Feishu/Lark verification code delivery** (optional), and **Google OAuth** (optional). On successful sign-in, the server issues a JWT cookie with a 30-day lifetime. This page covers how to configure each method, how to restrict who can sign up, and the single biggest trap for self-hosted deployments.
 
 For the list of environment variables referenced below, see [Environment variables](/environment-variables); for token usage and lifecycle details, see [Authentication and tokens](/auth-tokens).
 
@@ -26,6 +26,37 @@ The user enters an email on the sign-in page → the server sends a 6-digit code
 4. Restart the server
 
 **What happens if you don't set `RESEND_API_KEY`**: the server doesn't error, but **every email that should have been sent is written to the server's stdout only**. Handy for local development (copy the code from the logs); in production it's a black hole.
+
+## Feishu/Lark verification channel
+
+Optional. This adds a Feishu/Lark tab on the sign-in form while keeping the existing email verification flow available.
+
+The user enters a work email or mobile number → Multica resolves the matching Feishu/Lark user → stores the login code against that user's email → sends the code as a Feishu/Lark IM → the user enters the code in Multica.
+
+Configure a self-built Feishu/Lark app with permissions for user lookup, reading the matched user's email, and sending messages, then set:
+
+```bash
+LARK_VERIFICATION_ENABLED=true
+LARK_APP_ID=cli_xxxxxxxxxxxxxxxx
+LARK_APP_SECRET=xxxxxxxxxxxxxxxx
+LARK_OPENAPI_BASE_URL=https://open.feishu.cn/open-apis
+```
+
+Base URL examples:
+
+| Deployment | `LARK_OPENAPI_BASE_URL` |
+|---|---|
+| Public Feishu | `https://open.feishu.cn/open-apis` (default) |
+| Public Lark | `https://open.larksuite.com/open-apis` |
+| Private Feishu/Lark | Your private OpenAPI gateway URL, for example `https://lark-openapi.company.internal/open-apis` |
+
+Bare hosts are accepted too: `https://open.feishu.cn` is normalized to `https://open.feishu.cn/open-apis`.
+
+**Takes effect at runtime**: the frontend reads `LARK_VERIFICATION_ENABLED` via `/api/config`. After changing these variables, restart the server; no frontend rebuild is required.
+
+<Callout type="warning">
+The matched Feishu/Lark user must have an email visible to the app. Multica still uses `user.email` as the canonical account identity. If the tenant or private deployment hides the email field from app APIs, users must use the email channel or the administrator must grant the app access to that field.
+</Callout>
 
 ## Fixed local testing codes
 

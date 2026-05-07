@@ -44,6 +44,19 @@ Multica uses [Resend](https://resend.com/) to send verification codes and invite
 
 **Behavior when `RESEND_API_KEY` is unset**: the server does not error, but every email that should have been sent (verification codes, invite links) **is written to the server's stdout only**. Convenient for local development — copy the code out of the server logs; **in production, forgetting to set this creates a silent black hole**, with users never receiving email and no error surfaced.
 
+## Feishu/Lark verification configuration
+
+Optional. This adds a Feishu/Lark verification-code delivery channel while keeping email verification available.
+
+| Variable | Default | Description |
+|---|---|---|
+| `LARK_VERIFICATION_ENABLED` | `false` | Set `true` to expose and accept the Feishu/Lark channel |
+| `LARK_APP_ID` | empty | Self-built Feishu/Lark app ID |
+| `LARK_APP_SECRET` | empty | Self-built Feishu/Lark app secret |
+| `LARK_OPENAPI_BASE_URL` | `https://open.feishu.cn/open-apis` | OpenAPI base URL. Use `https://open.larksuite.com/open-apis` for public Lark, or your private OpenAPI gateway for private deployments |
+
+The base URL may include or omit `/open-apis`; the server normalizes it. Full setup and permission notes are in [Sign-in and signup configuration → Feishu/Lark verification channel](/auth-setup#feishulark-verification-channel).
+
 ## Google OAuth configuration
 
 Optional. Leave unset for email + verification code only; configure it to add "Sign in with Google" on the sign-in page.
