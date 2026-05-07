@@ -84,7 +84,7 @@ export function createAuthStore(options: AuthStoreOptions) {
     },
 
     sendCode: async (input: string | SendCodeInput) => {
-      return api.sendCode(input);
+      return typeof input === "string" ? api.sendCode(input) : api.sendCode(input);
     },
 
     verifyCode: async (emailOrInput: string | VerifyCodeInput, code?: string) => {

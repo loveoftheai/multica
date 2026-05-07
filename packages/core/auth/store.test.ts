@@ -37,16 +37,20 @@ function makeApi(getMe: () => Promise<User>): ApiClient {
 }
 
 function makeLoginApi() {
+  const sendCode = vi.fn<(input: string | SendCodeInput) => Promise<{ message: string; verification_id?: string }>>()
+    .mockResolvedValue({ message: "Verification code sent", verification_id: "vc_1" });
+  const verifyCode = vi.fn<(input: string | VerifyCodeInput, code?: string) => Promise<{ token: string; user: User }>>()
+    .mockResolvedValue({ token: "login-token", user: fakeUser });
+  const setToken = vi.fn();
+
   return {
-    setToken: vi.fn(),
-    sendCode: vi.fn<[string | SendCodeInput], Promise<{ message: string; verification_id?: string }>>()
-      .mockResolvedValue({ message: "Verification code sent", verification_id: "vc_1" }),
-    verifyCode: vi.fn<[string | VerifyCodeInput, string?], Promise<{ token: string; user: User }>>()
-      .mockResolvedValue({ token: "login-token", user: fakeUser }),
+    setToken,
+    sendCode,
+    verifyCode,
   } as unknown as ApiClient & {
-    sendCode: ReturnType<typeof vi.fn>;
-    verifyCode: ReturnType<typeof vi.fn>;
-    setToken: ReturnType<typeof vi.fn>;
+    sendCode: typeof sendCode;
+    verifyCode: typeof verifyCode;
+    setToken: typeof setToken;
   };
 }
 
