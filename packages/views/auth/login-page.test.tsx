@@ -170,6 +170,37 @@ describe("LoginPage", () => {
     expect(mockSendCode).toHaveBeenCalledWith("test@example.com");
   });
 
+  it("uses lark channel payloads when Feishu/Lark verification is enabled", async () => {
+    mockSendCode.mockResolvedValueOnce({ verification_id: "vc_1" });
+    mockVerifyCode.mockResolvedValueOnce(undefined);
+    mockApiListWorkspaces.mockResolvedValueOnce([{ id: "ws-1" }]);
+    renderWithI18n(<LoginPage onSuccess={onSuccess} larkVerificationEnabled />);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: /feishu\/lark/i }));
+    await user.type(screen.getByLabelText(/email or mobile/i), "13800000000");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    await waitFor(() => {
+      expect(mockSendCode).toHaveBeenCalledWith({
+        identifier: "13800000000",
+        channel: "lark",
+      });
+      expect(screen.getByText(/check feishu\/lark/i)).toBeInTheDocument();
+    });
+
+    const otpInput = getOTPInput();
+    await user.type(otpInput, "123456");
+
+    await waitFor(() => {
+      expect(mockVerifyCode).toHaveBeenCalledWith({
+        verificationId: "vc_1",
+        code: "123456",
+      });
+      expect(onSuccess).toHaveBeenCalled();
+    });
+  });
+
   it("shows 'Sending code...' while submitting", async () => {
     // Never resolve so loading stays true
     mockSendCode.mockReturnValueOnce(new Promise(() => {}));

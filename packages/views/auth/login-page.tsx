@@ -21,7 +21,9 @@ import {
 import { useAuthStore } from "@multica/core/auth";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
+import type { VerificationChannel } from "@multica/core/api/client";
 import type { User } from "@multica/core/types";
+import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 
 // ---------------------------------------------------------------------------
@@ -56,6 +58,8 @@ interface LoginPageProps {
   onTokenObtained?: () => void;
   /** Override Google login handler (e.g. desktop opens browser externally). When provided, renders the Google button even if `google` config is omitted. */
   onGoogleLogin?: () => void;
+  /** Enables the Feishu/Lark verification channel alongside email. */
+  larkVerificationEnabled?: boolean;
   /** Slot rendered at the bottom of the sign-in card, below the
    *  Google button. The web shell uses it for a "Prefer the desktop
    *  app?" prompt; desktop omits it (a download prompt inside the app
@@ -104,12 +108,15 @@ export function LoginPage({
   cliCallback,
   onTokenObtained,
   onGoogleLogin,
+  larkVerificationEnabled = false,
   extra,
 }: LoginPageProps) {
   const { t } = useT("auth");
   const qc = useQueryClient();
   const [step, setStep] = useState<"email" | "code" | "cli_confirm">("email");
+  const [channel, setChannel] = useState<VerificationChannel>("email");
   const [email, setEmail] = useState("");
+  const [verificationId, setVerificationId] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -165,14 +172,24 @@ export function LoginPage({
   const handleSendCode = useCallback(
     async (e?: React.FormEvent) => {
       e?.preventDefault();
-      if (!email) {
-        setError(t(($) => $.common.email_required));
+      const identifier = email.trim();
+      if (!identifier) {
+        setError(
+          channel === "lark"
+            ? t(($) => $.common.identifier_required)
+            : t(($) => $.common.email_required),
+        );
         return;
       }
       setLoading(true);
       setError("");
       try {
-        await useAuthStore.getState().sendCode(email);
+        const response = await useAuthStore.getState().sendCode(
+          channel === "lark"
+            ? { identifier, channel: "lark" }
+            : identifier,
+        );
+        setVerificationId(channel === "lark" ? response?.verification_id ?? null : null);
         setStep("code");
         setCode("");
         setCooldown(60);
@@ -186,7 +203,7 @@ export function LoginPage({
         setLoading(false);
       }
     },
-    [email, t],
+    [channel, email, t],
   );
 
   const handleVerify = useCallback(
@@ -197,7 +214,9 @@ export function LoginPage({
       try {
         if (cliCallback) {
           // CLI path: get token directly for the redirect URL
-          const { token } = await api.verifyCode(email, value);
+          const { token } = verificationId
+            ? await api.verifyCode({ verificationId, code: value })
+            : await api.verifyCode(email, value);
           localStorage.setItem("multica_token", token);
           api.setToken(token);
           onTokenObtained?.();
@@ -209,7 +228,11 @@ export function LoginPage({
         // caller's onSuccess can read it synchronously to compute a destination
         // URL (first workspace's slug, or /workspaces/new for zero-workspace
         // users).
-        await useAuthStore.getState().verifyCode(email, value);
+        if (verificationId) {
+          await useAuthStore.getState().verifyCode({ verificationId, code: value });
+        } else {
+          await useAuthStore.getState().verifyCode(email, value);
+        }
         const wsList = await api.listWorkspaces();
         qc.setQueryData(workspaceKeys.list(), wsList);
         onTokenObtained?.();
@@ -224,14 +247,21 @@ export function LoginPage({
         setLoading(false);
       }
     },
-    [email, onSuccess, cliCallback, onTokenObtained, qc, t],
+    [email, onSuccess, cliCallback, onTokenObtained, qc, t, verificationId],
   );
 
   const handleResend = async () => {
     if (cooldown > 0) return;
     setError("");
     try {
-      await useAuthStore.getState().sendCode(email);
+      const identifier = email.trim();
+      const response = await useAuthStore.getState().sendCode(
+        channel === "lark"
+          ? { identifier, channel: "lark" }
+          : identifier,
+      );
+      setVerificationId(channel === "lark" ? response?.verification_id ?? null : null);
+      setCode("");
       setCooldown(60);
     } catch (err) {
       setError(
@@ -341,10 +371,14 @@ export function LoginPage({
           <CardHeader className="text-center">
             {logo && <div className="mx-auto mb-4">{logo}</div>}
             <CardTitle className="text-2xl">
-              {t(($) => $.verify.title)}
+              {channel === "lark"
+                ? t(($) => $.verify.lark_title)
+                : t(($) => $.verify.title)}
             </CardTitle>
             <CardDescription>
-              {t(($) => $.verify.description, { email })}
+              {channel === "lark"
+                ? t(($) => $.verify.lark_description, { identifier: email })
+                : t(($) => $.verify.description, { email })}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col items-center gap-4">
@@ -391,6 +425,7 @@ export function LoginPage({
                 setStep("email");
                 setCode("");
                 setError("");
+                setVerificationId(null);
               }}
             >
               {t(($) => $.common.back)}
@@ -414,17 +449,59 @@ export function LoginPage({
             {t(($) => $.signin.title)}
           </CardTitle>
           <CardDescription>
-            {t(($) => $.signin.description)}
+            {channel === "lark"
+              ? t(($) => $.signin.lark_description)
+              : t(($) => $.signin.description)}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form id="login-form" onSubmit={handleSendCode} className="space-y-4">
+            {larkVerificationEnabled && (
+              <div
+                role="radiogroup"
+                aria-label={t(($) => $.signin.channel_label)}
+                className="grid grid-cols-2 rounded-lg bg-muted p-1"
+              >
+                {(["email", "lark"] as const).map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    role="radio"
+                    aria-checked={channel === item}
+                    onClick={() => {
+                      setChannel(item);
+                      setError("");
+                      setVerificationId(null);
+                    }}
+                    className={cn(
+                      "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      channel === item
+                        ? "bg-background text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {item === "email"
+                      ? t(($) => $.signin.email_channel)
+                      : t(($) => $.signin.lark_channel)}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="space-y-2">
-              <Label htmlFor="login-email">{t(($) => $.common.email)}</Label>
+              <Label htmlFor="login-email">
+                {channel === "lark"
+                  ? t(($) => $.common.identifier)
+                  : t(($) => $.common.email)}
+              </Label>
               <Input
                 id="login-email"
-                type="email"
-                placeholder={t(($) => $.common.email_placeholder)}
+                type={channel === "lark" ? "text" : "email"}
+                placeholder={
+                  channel === "lark"
+                    ? t(($) => $.common.identifier_placeholder)
+                    : t(($) => $.common.email_placeholder)
+                }
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoFocus
